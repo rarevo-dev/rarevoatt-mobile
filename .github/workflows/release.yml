@@ -75,6 +75,9 @@ jobs:
             screenshot.png
           if-no-files-found: ignore
 
+      - name: Fetch tag message
+        run: git fetch --force --tags --depth=1 origin "+refs/tags/*:refs/tags/*" || true
+
       - name: Upload to RarevoAtt server
         if: ${{ vars.API_URL != '' }}
         run: |
