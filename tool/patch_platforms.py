@@ -26,9 +26,10 @@ s = g.read_text()
 kts = g.suffix == '.kts'
 s = re.sub(r'minSdk\s*=?\s*flutter\.minSdkVersion', 'minSdk = 24' if kts else 'minSdkVersion 24', s)
 if kts:
-    s = s.replace('android {', '''val keystoreProps = java.util.Properties().apply { val f = rootProject.file("key.properties"); if (f.exists()) load(f.inputStream()) }
+    s = s.replace('android {', '''val keystoreProps = Properties().apply { val f = rootProject.file("key.properties"); if (f.exists()) load(FileInputStream(f)) }
 android {
     signingConfigs { create("release") { storeFile = file(keystoreProps.getProperty("storeFile") ?: "none"); storePassword = keystoreProps.getProperty("storePassword"); keyAlias = keystoreProps.getProperty("keyAlias"); keyPassword = keystoreProps.getProperty("keyPassword") } }''', 1)
+    s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
     s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
 else:
     s = s.replace('android {', '''def keystoreProps = new Properties(); def kf = rootProject.file("key.properties"); if (kf.exists()) keystoreProps.load(new FileInputStream(kf))
