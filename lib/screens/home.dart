@@ -1,0 +1,120 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../services/api.dart';
+import '../theme.dart';
+import 'notifications.dart';
+import 'widgets.dart';
+
+final tFmt = DateFormat('hh:mm a');
+String fmtT(dynamic iso) => iso == null ? '–' : tFmt.format(DateTime.parse(iso).toLocal());
+
+class HomeScreen extends StatefulWidget {
+  final void Function(int) goTo;
+  const HomeScreen({super.key, required this.goTo});
+  @override
+  State<HomeScreen> createState() => HomeScreenState();
+}
+
+class HomeScreenState extends State<HomeScreen> {
+  Map? me, today;
+  List history = [];
+  int unread = 0;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final r = await Future.wait([Api.get('/auth/me'), Api.get('/me/attendance/today'), Api.get('/me/attendance/history'), Api.get('/notifications/unread-count')]);
+      if (!mounted) return;
+      setState(() { me = r[0]; today = r[1]; history = r[2]; unread = r[3]['count']; error = null; });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rec = today?['record'];
+    final hour = DateTime.now().hour;
+    final greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    final status = rec == null ? null : (rec['checkIn'] != null && rec['checkOut'] == null ? 'WORKING' : rec['status']);
+    final worked = rec?['checkIn'] == null ? 0 : rec['checkOut'] != null ? rec['workMinutes'] : DateTime.now().difference(DateTime.parse(rec['checkIn'])).inMinutes;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('RarevoAtt', style: TextStyle(fontWeight: FontWeight.w700, color: C.dark)),
+        actions: [
+          IconButton(
+            icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.notifications_outlined)),
+            onPressed: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsScreen())); load(); },
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        color: C.primary,
+        onRefresh: load,
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(error!, style: const TextStyle(color: C.danger))),
+          Text('$greet,', style: const TextStyle(color: C.muted)),
+          Text(me?['name'] ?? '…', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text('${me?['employeeCode'] ?? ''}  ·  ${DateFormat('EEEE, d MMM yyyy').format(DateTime.now())}', style: const TextStyle(color: C.muted, fontSize: 13)),
+          const SizedBox(height: 16),
+          Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [const Expanded(child: Text("Today's attendance", style: TextStyle(fontWeight: FontWeight.w600))), StatusBadge(status)]),
+            const Divider(height: 22),
+            Row(children: [
+              _stat('Check-in', fmtT(rec?['checkIn'])),
+              _stat('Check-out', fmtT(rec?['checkOut'])),
+              _stat('Worked', fmtMin(worked)),
+            ]),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () => widget.goTo(1),
+              icon: const Icon(Icons.fingerprint, size: 20),
+              label: Text(rec?['checkIn'] == null ? 'Check in' : rec['checkOut'] == null ? 'Check out' : 'View attendance'),
+            ),
+          ])),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _shortcut(Icons.calendar_month_outlined, 'Calendar', () => widget.goTo(2))),
+            const SizedBox(width: 12),
+            Expanded(child: _shortcut(Icons.location_on_outlined, today?['office']?['name'] ?? 'No office', null)),
+          ]),
+          SectionTitle('Recent attendance', trailing: TextButton(onPressed: () => widget.goTo(2), child: const Text('See all'))),
+          Box(padding: EdgeInsets.zero, child: history.isEmpty
+              ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No attendance yet', style: TextStyle(color: C.muted))))
+              : Column(children: [
+                  for (final h in history.take(7))
+                    ListTile(
+                      dense: true,
+                      title: Text(DateFormat('EEE, d MMM').format(DateTime.parse(h['date'])), style: const TextStyle(fontWeight: FontWeight.w500)),
+                      subtitle: Text('${fmtT(h['checkIn'])} – ${fmtT(h['checkOut'])}  ·  ${fmtMin(h['workMinutes'])}'),
+                      trailing: StatusBadge(h['status']),
+                    ),
+                ])),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stat(String l, String v) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(l, style: const TextStyle(color: C.muted, fontSize: 12)),
+        const SizedBox(height: 2),
+        Text(v, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      ]));
+
+  Widget _shortcut(IconData i, String l, VoidCallback? onTap) => InkWell(
+        borderRadius: r6,
+        onTap: onTap,
+        child: Box(child: Row(children: [
+          Container(padding: const EdgeInsets.all(7), decoration: const BoxDecoration(color: C.light, borderRadius: r6), child: Icon(i, size: 18, color: C.primary)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(l, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500))),
+        ])),
+      );
+}

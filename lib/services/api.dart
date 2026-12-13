@@ -1,0 +1,66 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+/// Backend base URL, set at build time: --dart-define=API_URL=https://att.example.com
+const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:4000');
+
+class ApiException implements Exception {
+  final int status;
+  final String message;
+  ApiException(this.status, this.message);
+  @override
+  String toString() => message;
+}
+
+class Api {
+  static const _storage = FlutterSecureStorage();
+  static String? _token;
+
+  static Future<String?> token() async => _token ??= await _storage.read(key: 'token');
+  static Future<void> setToken(String? t) async {
+    _token = t;
+    t == null ? await _storage.delete(key: 'token') : await _storage.write(key: 'token', value: t);
+  }
+
+  static Future<String> deviceId() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString('deviceId') ?? (await p.setString('deviceId', const Uuid().v4()).then((_) => p.getString('deviceId')!));
+  }
+
+  static Uri _u(String path, [Map<String, String>? q]) => Uri.parse('$apiUrl/api$path').replace(queryParameters: q);
+
+  static Future<Map<String, String>> _headers({bool json = true}) async {
+    final t = await token();
+    return {if (json) 'Content-Type': 'application/json', if (t != null) 'Authorization': 'Bearer $t'};
+  }
+
+  static dynamic _handle(http.Response r) {
+    final body = r.body.isEmpty ? null : jsonDecode(r.body);
+    if (r.statusCode >= 400) {
+      final m = body is Map ? body['message'] : null;
+      throw ApiException(r.statusCode, m is List ? m.join(', ') : (m?.toString() ?? 'Something went wrong'));
+    }
+    return body;
+  }
+
+  static Future<dynamic> get(String path, [Map<String, String>? q]) async =>
+      _handle(await http.get(_u(path, q), headers: await _headers()).timeout(const Duration(seconds: 20)));
+
+  static Future<dynamic> post(String path, [Object? body]) async =>
+      _handle(await http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20)));
+
+  /// Multipart attendance punch with an optional selfie.
+  static Future<dynamic> punch({required String type, required double lat, required double lng, File? photo, String source = 'app'}) async {
+    final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
+      ..headers.addAll(await _headers(json: false))
+      ..fields.addAll({'type': type, 'latitude': '$lat', 'longitude': '$lng', 'source': source, 'clientId': const Uuid().v4()});
+    if (photo != null) req.files.add(await http.MultipartFile.fromPath('photo', photo.path, contentType: MediaType('image', 'jpeg')));
+    final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
+    return _handle(res);
+  }
+}
