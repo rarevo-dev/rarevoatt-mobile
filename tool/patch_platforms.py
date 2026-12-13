@@ -29,6 +29,8 @@ if kts:
     s = s.replace('android {', '''val keystoreProps = Properties().apply { val f = rootProject.file("key.properties"); if (f.exists()) load(FileInputStream(f)) }
 android {
     signingConfigs { create("release") { storeFile = file(keystoreProps.getProperty("storeFile") ?: "none"); storePassword = keystoreProps.getProperty("storePassword"); keyAlias = keystoreProps.getProperty("keyAlias"); keyPassword = keystoreProps.getProperty("keyPassword") } }''', 1)
+    s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+    s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
     s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
 else:
