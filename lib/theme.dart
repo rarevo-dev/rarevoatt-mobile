@@ -35,12 +35,11 @@ ThemeData buildTheme() {
     scaffoldBackgroundColor: C.bg,
     textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(bodyColor: C.text, displayColor: C.text),
     appBarTheme: const AppBarTheme(backgroundColor: Colors.white, foregroundColor: C.text, elevation: 0, scrolledUnderElevation: 0, centerTitle: false, shape: Border(bottom: BorderSide(color: C.border))),
-    cardTheme: const CardTheme(color: Colors.white, elevation: 0, margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: r6, side: BorderSide(color: C.border))),
+    cardTheme: const CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: r6, side: BorderSide(color: C.border))),
     inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: Colors.white, isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13), border: border, enabledBorder: border, focusedBorder: border.copyWith(borderSide: const BorderSide(color: C.primary))),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(backgroundColor: C.primary, minimumSize: const Size.fromHeight(46), shape: const RoundedRectangleBorder(borderRadius: r6), textStyle: const TextStyle(fontWeight: FontWeight.w600))),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: C.text, minimumSize: const Size.fromHeight(46), side: const BorderSide(color: C.border), shape: const RoundedRectangleBorder(borderRadius: r6))),
     navigationBarTheme: NavigationBarThemeData(backgroundColor: Colors.white, indicatorColor: C.light, height: 64, indicatorShape: const RoundedRectangleBorder(borderRadius: r6), labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
     dividerColor: C.border,
-    pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(), TargetPlatform.iOS: CupertinoPageTransitionsBuilder()}),
   );
 }

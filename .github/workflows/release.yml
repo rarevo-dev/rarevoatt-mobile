@@ -24,6 +24,7 @@ jobs:
         run: |
           flutter create --org com.rarevo --project-name rarevoatt --platforms android,ios .
           python3 tool/patch_platforms.py
+          rm -rf test
 
       - name: Version from tag
         id: v
