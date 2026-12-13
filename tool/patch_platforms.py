@@ -40,7 +40,7 @@ android {
     s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
     s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
-    s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+    s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false')
 else:
     s = s.replace('android {', '''def keystoreProps = new Properties(); def kf = rootProject.file("key.properties"); if (kf.exists()) keystoreProps.load(new FileInputStream(kf))
 android {
