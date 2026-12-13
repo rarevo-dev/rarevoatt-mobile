@@ -15,7 +15,10 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   if (params.event == GeofenceEvent.enter) {
     if (prefs.getString('lastArrivalPrompt') == today) return; // once per day
     await prefs.setString('lastArrivalPrompt', today);
-    await Notify.show(1, 'You have arrived at the office', 'Tap to confirm your attendance with a selfie.', payload: 'checkin');
+    final now = DateTime.now();
+    await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
+    final t = '${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour < 12 ? 'AM' : 'PM'}';
+    await Notify.show(1, 'Arrived at office at $t', 'Tap to confirm with fingerprint, face or selfie. Your arrival time is saved.', payload: 'checkin');
   } else if (params.event == GeofenceEvent.exit) {
     await prefs.setString('lastExit', DateTime.now().toIso8601String());
     await Notify.show(2, 'Leaving the office?', 'If you are done for the day, tap to check out. Ignore this if you are on a break.', payload: 'checkout');

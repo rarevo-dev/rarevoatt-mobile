@@ -4,12 +4,17 @@ import re, pathlib
 m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
 perms = ['INTERNET', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA',
-         'POST_NOTIFICATIONS', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE']
+         'POST_NOTIFICATIONS', 'USE_BIOMETRIC', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE']
 add = ''.join(f'    <uses-permission android:name="android.permission.{p}"/>\n' for p in perms if p not in s)
 s = s.replace('<application', add + '    <application', 1)
 s = s.replace('android:label="rarevoatt"', 'android:label="RarevoAtt"')
 if 'usesCleartextTraffic' not in s:
     s = s.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
+# local_auth needs FlutterFragmentActivity
+import glob
+for f in glob.glob('android/app/src/main/kotlin/**/MainActivity.kt', recursive=True):
+    t = open(f).read().replace('io.flutter.embedding.android.FlutterActivity', 'io.flutter.embedding.android.FlutterFragmentActivity').replace(': FlutterActivity()', ': FlutterFragmentActivity()')
+    open(f, 'w').write(t)
 # native_geofence receivers + service
 if 'NativeGeofenceBroadcastReceiver' not in s:
     s = s.replace('</application>', '''        <receiver android:name="com.chunkytofustudios.native_geofence.receivers.NativeGeofenceBroadcastReceiver" android:exported="true"/>
@@ -57,6 +62,7 @@ if p.exists():
         'NSLocationWhenInUseUsageDescription': 'RarevoAtt checks that you are at your office when you mark attendance.',
         'NSLocationAlwaysAndWhenInUseUsageDescription': 'RarevoAtt detects when you arrive at the office so it can remind you to mark attendance.',
         'NSCameraUsageDescription': 'RarevoAtt takes a selfie to verify your attendance.',
+        'NSFaceIDUsageDescription': 'RarevoAtt uses Face ID to confirm your attendance.',
         'NSPhotoLibraryUsageDescription': 'RarevoAtt does not use your photo library.',
     }
     add = ''.join(f'\t<key>{k}</key>\n\t<string>{v}</string>\n' for k, v in keys.items() if k not in s)

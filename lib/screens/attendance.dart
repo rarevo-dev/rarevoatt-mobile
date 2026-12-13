@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
 import '../theme.dart';
@@ -22,6 +24,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   double? distance;
   String step = '';
   bool busy = false;
+  bool _autoPrompted = false;
+  DateTime? arrivedAt;
 
   @override
   void initState() {
@@ -32,8 +36,16 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   Future<void> load() async {
     try {
       final d = await Api.get('/me/attendance/today');
-      if (mounted) setState(() => data = d);
+      final p = await SharedPreferences.getInstance();
+      final a = DateTime.tryParse(p.getString('arrivedAt') ?? '');
+      if (mounted) setState(() { data = d; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
+      // Auto prompt: at the office and not checked in yet -> ask to confirm once per app open.
+      final radius = (office?['radiusM'] as num?)?.toDouble();
+      if (!_autoPrompted && nextType == 'CHECK_IN' && distance != null && radius != null && distance! <= radius && mounted) {
+        _autoPrompted = true;
+        punch();
+      }
     } catch (_) {}
   }
 
@@ -80,16 +92,34 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         return;
       }
       File? photo;
-      final needSelfie = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
-      if (needSelfie) {
-        if (!(await Permission.camera.request()).isGranted) {
-          toast(context, 'Camera permission is needed for the attendance selfie', error: true);
-          return;
+      String? method;
+      final vm = (data?['shift']?['verifyMethod'] ?? 'EITHER') as String;
+      final needVerify = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
+      if (needVerify) {
+        final auth = LocalAuthentication();
+        final canBio = await auth.isDeviceSupported() && await auth.canCheckBiometrics.catchError((_) => false);
+        String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
+        if (choice == null) {
+          choice = canBio ? await _chooseMethod(type) : 'selfie';
+          if (choice == null) return;
         }
-        setState(() => step = 'Take a selfie…');
-        final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
-        if (x == null) { toast(context, 'Selfie cancelled'); return; }
-        photo = File(x.path);
+        if (choice == 'biometric') {
+          if (!canBio) { toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true); if (vm == 'BIOMETRIC') return; choice = 'selfie'; }
+          else {
+            setState(() => step = 'Confirm with fingerprint or face…');
+            final ok = await auth.authenticate(localizedReason: type == 'CHECK_IN' ? 'Confirm your check-in' : 'Confirm your check-out', options: const AuthenticationOptions(stickyAuth: true)).catchError((_) => false);
+            if (!ok) { toast(context, 'Not confirmed', error: true); return; }
+            method = 'biometric';
+          }
+        }
+        if (choice == 'selfie') {
+          if (!(await Permission.camera.request()).isGranted) { toast(context, 'Camera permission is needed for the attendance selfie', error: true); return; }
+          setState(() => step = 'Take a selfie…');
+          final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
+          if (x == null) { toast(context, 'Selfie cancelled'); return; }
+          photo = File(x.path);
+          method = 'selfie';
+        }
       } else {
         final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
               shape: const RoundedRectangleBorder(borderRadius: r6),
@@ -100,7 +130,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         if (ok != true) return;
       }
       setState(() => step = 'Submitting…');
-      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo);
+      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, arrivedAt: type == 'CHECK_IN' ? arrivedAt?.toUtc().toIso8601String() : null);
+      if (type == 'CHECK_IN') (await SharedPreferences.getInstance()).remove('arrivedAt');
       toast(context, type == 'CHECK_IN' ? 'Checked in successfully' : 'Checked out successfully');
       await load();
       widget.onChanged();
@@ -110,6 +141,23 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       if (mounted) setState(() { busy = false; step = ''; });
     }
   }
+
+  Future<String?> _chooseMethod(String type) => showModalBottomSheet<String>(
+        context: context,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
+        builder: (ctx) => SafeArea(child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(type == 'CHECK_IN' ? 'Confirm check-in' : 'Confirm check-out', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            const Text('Choose how to verify it is you', style: TextStyle(color: C.muted)),
+            const SizedBox(height: 14),
+            FilledButton.icon(onPressed: () => Navigator.pop(ctx, 'biometric'), icon: const Icon(Icons.fingerprint), label: const Text('Fingerprint / Face unlock')),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(onPressed: () => Navigator.pop(ctx, 'selfie'), icon: const Icon(Icons.camera_front_outlined), label: const Text('Take a selfie')),
+          ]),
+        )),
+      );
 
   Future<void> breakToggle(bool start) async {
     if (!await locate()) return;
@@ -161,12 +209,13 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               FilledButton.icon(
                 onPressed: busy || office == null ? null : punch,
                 icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Icon(type == 'CHECK_IN' ? Icons.login : Icons.logout, size: 20),
-                label: Text(busy ? step : type == 'CHECK_IN' ? 'Check in with selfie' : 'Check out'),
+                label: Text(busy ? step : type == 'CHECK_IN' ? 'Check in' : 'Check out'),
               ),
             if (type == 'CHECK_OUT') ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(onPressed: busy ? null : () => breakToggle(!onBreak), icon: Icon(onBreak ? Icons.play_arrow : Icons.coffee_outlined, size: 20), label: Text(onBreak ? 'End break' : 'Start break')),
             ],
+            if (arrivedAt != null && type == 'CHECK_IN') Padding(padding: const EdgeInsets.only(top: 8), child: Text('Arrival recorded at ${fmtT(arrivedAt!.toIso8601String())}. This time will be used.', textAlign: TextAlign.center, style: const TextStyle(color: C.primary, fontSize: 13))),
             TextButton.icon(onPressed: () => locate(), icon: const Icon(Icons.my_location, size: 16), label: const Text('Refresh location')),
           ])),
           const SectionTitle('Today'),
@@ -185,7 +234,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             ])),
           ],
           const SizedBox(height: 10),
-          const Text('Arrival is detected automatically when you reach the office. You will get a notification to confirm with a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
+          const Text('Arrival is detected automatically when you reach the office. Your arrival time is saved and you confirm with fingerprint, face or a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
       ),
     );

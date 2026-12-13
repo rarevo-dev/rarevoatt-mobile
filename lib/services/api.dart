@@ -55,10 +55,10 @@ class Api {
       _handle(await http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20)));
 
   /// Multipart attendance punch with an optional selfie.
-  static Future<dynamic> punch({required String type, required double lat, required double lng, File? photo, String source = 'app'}) async {
+  static Future<dynamic> punch({required String type, required double lat, required double lng, File? photo, String source = 'app', String? method, String? arrivedAt}) async {
     final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
       ..headers.addAll(await _headers(json: false))
-      ..fields.addAll({'type': type, 'latitude': '$lat', 'longitude': '$lng', 'source': source, 'clientId': const Uuid().v4()});
+      ..fields.addAll({'type': type, 'latitude': '$lat', 'longitude': '$lng', 'source': source, 'clientId': const Uuid().v4(), if (method != null) 'method': method, if (arrivedAt != null) 'arrivedAt': arrivedAt});
     if (photo != null) req.files.add(await http.MultipartFile.fromPath('photo', photo.path, contentType: MediaType('image', 'jpeg')));
     final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
     return _handle(res);
