@@ -14,7 +14,7 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   shared_preferences: ^2.3.2
   geolocator: ^13.0.1
-  native_geofence: ^1.1.0
+  native_geofence: ^1.5.1
   image_picker: ^1.1.2
   flutter_local_notifications: ^18.0.0
   package_info_plus: ^8.0.2
@@ -29,6 +29,18 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/logo_full.png
+    - assets/icon.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/icon.png
+  adaptive_icon_background: "#16845B"
+  adaptive_icon_foreground: assets/icon_fg.png
+  remove_alpha_ios: true

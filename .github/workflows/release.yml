@@ -45,9 +45,32 @@ jobs:
           sed -i 's/^ *//' android/key.properties
 
       - run: flutter pub get
+      - name: App icon
+        run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build APK
         run: flutter build apk --release --build-name=${{ steps.v.outputs.name }} --build-number=${{ steps.v.outputs.build }} --dart-define=API_URL=${{ vars.API_URL }}
+
+      - name: Enable KVM (emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Launch test on Android emulator (release is blocked if the app crashes)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tool/smoke_test.sh build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Save crash log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: logcat, path: |
+            logcat.txt
+            screenshot.png, if-no-files-found: ignore }
 
       - name: Upload to RarevoAtt server
         if: ${{ vars.API_URL != '' }}

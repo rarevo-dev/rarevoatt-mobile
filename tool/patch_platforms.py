@@ -4,12 +4,20 @@ import re, pathlib
 m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
 perms = ['INTERNET', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA',
-         'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE']
+         'POST_NOTIFICATIONS', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE']
 add = ''.join(f'    <uses-permission android:name="android.permission.{p}"/>\n' for p in perms if p not in s)
 s = s.replace('<application', add + '    <application', 1)
 s = s.replace('android:label="rarevoatt"', 'android:label="RarevoAtt"')
 if 'usesCleartextTraffic' not in s:
     s = s.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
+# native_geofence receivers + service
+if 'NativeGeofenceBroadcastReceiver' not in s:
+    s = s.replace('</application>', '''        <receiver android:name="com.chunkytofustudios.native_geofence.receivers.NativeGeofenceBroadcastReceiver" android:exported="true"/>
+        <receiver android:name="com.chunkytofustudios.native_geofence.receivers.NativeGeofenceRebootBroadcastReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+        </receiver>
+        <service android:name="com.chunkytofustudios.native_geofence.NativeGeofenceForegroundService" android:foregroundServiceType="location" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+    </application>''')
 # ota_update needs a FileProvider
 if 'ota_update_provider' not in s:
     s = s.replace('</application>', '''        <provider android:name="sk.fourq.otaupdate.OtaUpdateFileProvider" android:authorities="${applicationId}.ota_update_provider" android:exported="false" android:grantUriPermissions="true">

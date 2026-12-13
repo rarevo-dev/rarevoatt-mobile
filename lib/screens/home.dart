@@ -46,7 +46,7 @@ class HomeScreenState extends State<HomeScreen> {
     final worked = rec?['checkIn'] == null ? 0 : rec['checkOut'] != null ? rec['workMinutes'] : DateTime.now().difference(DateTime.parse(rec['checkIn'])).inMinutes;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('RarevoAtt', style: TextStyle(fontWeight: FontWeight.w700, color: C.dark)),
+        title: Row(children: [ClipRRect(borderRadius: r6, child: Image.asset('assets/icon.png', width: 28, height: 28)), const SizedBox(width: 10), const Text('RarevoAtt', style: TextStyle(fontWeight: FontWeight.w700, color: C.dark))]),
         actions: [
           IconButton(
             icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.notifications_outlined)),

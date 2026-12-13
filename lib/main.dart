@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'services/api.dart';
 import 'services/notify.dart';
@@ -7,18 +8,31 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Notify.init();
-  final token = await Api.token();
+  // Never let a plugin failure stop the app from opening.
+  try {
+    await Notify.init().timeout(const Duration(seconds: 5));
+  } catch (e) {
+    debugPrint('Notify.init failed: $e');
+  }
   Widget start = const LoginScreen();
-  if (token != null) {
-    try {
-      final me = await Api.get('/auth/me');
-      start = me['credential']?['mustChangePassword'] == true ? const ChangePasswordScreen(forced: true) : const Shell();
-    } on ApiException catch (e) {
-      if (e.status == 401) await Api.setToken(null); else start = const Shell();
-    } catch (_) {
-      start = const Shell(); // offline: open the app; screens retry
+  try {
+    final token = await Api.token();
+    if (token != null) {
+      try {
+        final me = await Api.get('/auth/me');
+        start = me['credential']?['mustChangePassword'] == true ? const ChangePasswordScreen(forced: true) : const Shell();
+      } on ApiException catch (e) {
+        if (e.status == 401 || e.status == 403) {
+          await Api.setToken(null);
+        } else {
+          start = const Shell();
+        }
+      } catch (_) {
+        start = const Shell(); // offline: open the app; screens retry
+      }
     }
+  } catch (e) {
+    debugPrint('Startup failed: $e');
   }
   runApp(RarevoAtt(home: start));
 }

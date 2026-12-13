@@ -55,11 +55,11 @@ class _LoginScreenState extends State<LoginScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Container(width: 52, height: 52, decoration: const BoxDecoration(color: C.primary, borderRadius: r6), alignment: Alignment.center, child: const Text('RA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18))),
+                  Center(child: Image.asset('assets/logo_full.png', height: 150)),
                   const SizedBox(height: 20),
-                  const Text('Welcome to RarevoAtt', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                  const Center(child: Text('Welcome to RarevoAtt', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
                   const SizedBox(height: 4),
-                  const Text('Sign in with the Employee ID from your admin.', style: TextStyle(color: C.muted)),
+                  const Center(child: Text('Sign in with the Employee ID from your admin.', style: TextStyle(color: C.muted))),
                   const SizedBox(height: 28),
                   TextField(controller: id, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Employee ID', hintText: 'RVA0001', prefixIcon: Icon(Icons.badge_outlined, size: 20))),
                   const SizedBox(height: 12),
