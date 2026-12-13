@@ -68,9 +68,12 @@ jobs:
       - name: Save crash log
         if: always()
         uses: actions/upload-artifact@v4
-        with: { name: logcat, path: |
+        with:
+          name: launch-test
+          path: |
             logcat.txt
-            screenshot.png, if-no-files-found: ignore }
+            screenshot.png
+          if-no-files-found: ignore
 
       - name: Upload to RarevoAtt server
         if: ${{ vars.API_URL != '' }}
