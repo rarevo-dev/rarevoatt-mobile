@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -15,6 +16,12 @@ class ApiException implements Exception {
   ApiException(this.status, this.message);
   @override
   String toString() => message;
+}
+
+/// The server could not be reached (no internet, timeout, server down). Safe to retry later.
+class OfflineException implements Exception {
+  @override
+  String toString() => 'No internet connection';
 }
 
 class Api {
@@ -40,7 +47,8 @@ class Api {
   }
 
   static dynamic _handle(http.Response r) {
-    final body = r.body.isEmpty ? null : jsonDecode(r.body);
+    if (r.statusCode >= 502 && r.statusCode <= 504) throw OfflineException(); // proxy up, server restarting
+    final body = r.body.isEmpty ? null : (() { try { return jsonDecode(r.body); } catch (_) { return null; } })();
     if (r.statusCode >= 400) {
       final m = body is Map ? body['message'] : null;
       throw ApiException(r.statusCode, m is List ? m.join(', ') : (m?.toString() ?? 'Something went wrong'));
@@ -48,19 +56,90 @@ class Api {
     return body;
   }
 
+  /// Runs a request, turning every "could not reach the server" failure into [OfflineException].
+  static Future<T> _net<T>(Future<T> Function() f) async {
+    try {
+      return await f();
+    } on SocketException {
+      throw OfflineException();
+    } on TimeoutException {
+      throw OfflineException();
+    } on HandshakeException {
+      throw OfflineException();
+    } on http.ClientException {
+      throw OfflineException();
+    }
+  }
+
   static Future<dynamic> get(String path, [Map<String, String>? q]) async =>
-      _handle(await http.get(_u(path, q), headers: await _headers()).timeout(const Duration(seconds: 20)));
+      _handle(await _net(() async => http.get(_u(path, q), headers: await _headers()).timeout(const Duration(seconds: 20))));
 
   static Future<dynamic> post(String path, [Object? body]) async =>
-      _handle(await http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20)));
+      _handle(await _net(() async => http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20))));
+
+  /// GET that remembers the last good answer, so screens still show data without internet.
+  /// Returns (data, fromCache).
+  static Future<(dynamic, bool)> getCached(String path) async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      final d = await get(path);
+      await p.setString('cache:$path', jsonEncode(d));
+      return (d, false);
+    } on OfflineException {
+      final c = p.getString('cache:$path');
+      if (c == null) rethrow;
+      return (jsonDecode(c), true);
+    }
+  }
+
+  static Future<void> clearCache() async {
+    final p = await SharedPreferences.getInstance();
+    for (final k in p.getKeys().where((k) => k.startsWith('cache:')).toList()) {
+      await p.remove(k);
+    }
+  }
 
   /// Multipart attendance punch with an optional selfie.
-  static Future<dynamic> punch({required String type, required double lat, required double lng, File? photo, String source = 'app', String? method, String? arrivedAt}) async {
-    final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
-      ..headers.addAll(await _headers(json: false))
-      ..fields.addAll({'type': type, 'latitude': '$lat', 'longitude': '$lng', 'source': source, 'clientId': const Uuid().v4(), if (method != null) 'method': method, if (arrivedAt != null) 'arrivedAt': arrivedAt});
-    if (photo != null) req.files.add(await http.MultipartFile.fromPath('photo', photo.path, contentType: MediaType('image', 'jpeg')));
-    final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
-    return _handle(res);
-  }
+  /// [capturedAt] is set when the punch was made without internet and is being sent later.
+  static Future<dynamic> punch({
+    required String type,
+    required double lat,
+    required double lng,
+    File? photo,
+    String source = 'app',
+    String? method,
+    String? clientId,
+    DateTime? capturedAt,
+  }) =>
+      _net(() async {
+        final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
+          ..headers.addAll(await _headers(json: false))
+          ..fields.addAll({
+            'type': type,
+            'latitude': '$lat',
+            'longitude': '$lng',
+            'source': source,
+            'clientId': clientId ?? const Uuid().v4(),
+            if (method != null) 'method': method,
+            if (capturedAt != null) ...{
+              'offline': 'true',
+              'capturedAt': capturedAt.toUtc().toIso8601String(),
+              'deviceNow': DateTime.now().toUtc().toIso8601String(),
+            },
+          });
+        if (photo != null) req.files.add(await http.MultipartFile.fromPath('photo', photo.path, contentType: MediaType('image', 'jpeg')));
+        final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
+        return _handle(res);
+      });
+
+  /// Tells the server where the employee is before check-in: ARRIVED, VERIFYING, CANCELLED or LEFT.
+  static Future<dynamic> presence(String stage, {DateTime? at, double? lat, double? lng, String? method, bool offline = false}) => post('/me/attendance/presence', {
+        'stage': stage,
+        'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
+        'deviceNow': DateTime.now().toUtc().toIso8601String(),
+        if (lat != null) 'latitude': lat,
+        if (lng != null) 'longitude': lng,
+        if (method != null) 'method': method,
+        if (offline) 'offline': true,
+      });
 }

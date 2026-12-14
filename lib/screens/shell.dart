@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../services/api.dart';
 import '../services/geofence.dart';
+import 'dart:async';
 import '../services/notify.dart';
+import '../services/outbox.dart';
 import '../services/updater.dart';
 import 'attendance.dart';
 import 'calendar.dart';
@@ -19,6 +21,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int tab = 0;
   final attKey = GlobalKey<AttendanceScreenState>();
   final homeKey = GlobalKey<HomeScreenState>();
+  Timer? _syncTimer;
 
   @override
   void initState() {
@@ -29,18 +32,23 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _onPayload();
       _setup();
     });
+    // Offline attendance: send on open and keep retrying every 30 s while anything is waiting.
+    Outbox.flush();
+    _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) { if (Outbox.pending.value > 0) Outbox.flush(); });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Notify.openPayload.removeListener(_onPayload);
+    _syncTimer?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
+      Outbox.flush();
       homeKey.currentState?.load();
       attKey.currentState?.load();
     }
@@ -58,7 +66,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     await Notify.requestPermission();
     if (mounted) await Updater.check(context);
     try {
-      final t = await Api.get('/me/attendance/today');
+      final (t, _) = await Api.getCached('/me/attendance/today');
       final o = t['office'];
       if (o != null && o['latitude'] != null && await GeofenceService.ensurePermissions()) {
         await GeofenceService.register(lat: (o['latitude'] as num).toDouble(), lng: (o['longitude'] as num).toDouble(), radius: (o['radiusM'] as num).toDouble());

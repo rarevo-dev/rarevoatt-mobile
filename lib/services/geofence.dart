@@ -2,26 +2,50 @@ import 'package:flutter/widgets.dart';
 import 'package:native_geofence/native_geofence.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api.dart';
 import 'notify.dart';
+import 'outbox.dart';
 
 /// Runs in a background isolate when the OS reports a geofence transition.
-/// It only posts a notification: the employee taps it to open the app and confirm with a selfie.
+/// Tells the server right away (so the admin's live dashboard shows "Reached office · waiting for verification"),
+/// saving it for later if there is no internet, then posts a notification the employee taps to confirm.
 @pragma('vm:entry-point')
 Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Notify.init(background: true);
   final prefs = await SharedPreferences.getInstance();
-  final today = DateTime.now().toIso8601String().substring(0, 10);
+  await prefs.reload();
+  final now = DateTime.now();
+  final today = now.toIso8601String().substring(0, 10);
+  final lat = params.location?.latitude, lng = params.location?.longitude;
   if (params.event == GeofenceEvent.enter) {
-    if (prefs.getString('lastArrivalPrompt') == today) return; // once per day
+    final firstToday = prefs.getString('lastArrivalPrompt') != today;
     await prefs.setString('lastArrivalPrompt', today);
-    final now = DateTime.now();
-    await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
+    if (firstToday || prefs.getString('lastExit')?.startsWith(today) == true) {
+      await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
+    }
+    await _report('ARRIVED', now, lat, lng);
+    if (!firstToday) return; // notify once per day
     final t = '${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour < 12 ? 'AM' : 'PM'}';
     await Notify.show(1, 'Arrived at office at $t', 'Tap to confirm with fingerprint, face or selfie. Your arrival time is saved.', payload: 'checkin');
   } else if (params.event == GeofenceEvent.exit) {
-    await prefs.setString('lastExit', DateTime.now().toIso8601String());
+    await prefs.setString('lastExit', now.toIso8601String());
+    await _report('LEFT', now, lat, lng);
     await Notify.show(2, 'Leaving the office?', 'If you are done for the day, tap to check out. Ignore this if you are on a break.', payload: 'checkout');
+  }
+}
+
+/// Sends a presence change, or keeps it in the outbox when the server can't be reached.
+Future<void> _report(String stage, DateTime at, double? lat, double? lng) async {
+  try {
+    if (await Api.token() == null) return;
+    await Outbox.flush(); // anything older goes first
+    if ((await Outbox.items()).isNotEmpty) throw OfflineException();
+    await Api.presence(stage, at: at, lat: lat, lng: lng);
+  } on OfflineException {
+    await Outbox.addPresence(stage, at: at, lat: lat, lng: lng);
+  } catch (e) {
+    debugPrint('Presence $stage not sent: $e');
   }
 }
 

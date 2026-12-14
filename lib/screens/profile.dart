@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../services/api.dart';
 import '../services/geofence.dart';
+import '../services/outbox.dart';
 import '../services/updater.dart';
 import '../theme.dart';
 import 'login.dart';
@@ -21,11 +22,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void initState() {
     super.initState();
-    Api.get('/auth/me').then((m) => mounted ? setState(() => me = m) : null).catchError((_) {});
+    Api.getCached('/auth/me').then((r) => mounted ? setState(() => me = r.$1) : null).catchError((_) {});
     PackageInfo.fromPlatform().then((i) => setState(() => version = '${i.version} (${i.buildNumber})'));
   }
 
   Future<void> logout() async {
+    await Outbox.flush();
+    final waiting = (await Outbox.items()).length;
+    if (waiting > 0 && mounted) {
+      final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+            shape: const RoundedRectangleBorder(borderRadius: r6),
+            title: const Text('Attendance not sent yet'),
+            content: Text('$waiting attendance ${waiting == 1 ? 'entry is' : 'entries are'} saved on this phone and not sent yet because there is no internet. Logging out deletes ${waiting == 1 ? 'it' : 'them'}.'),
+            actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Stay logged in')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Log out anyway'))],
+          ));
+      if (ok != true) return;
+    }
+    await Outbox.clear();
+    await Api.clearCache();
     try { await Api.post('/auth/logout', {'deviceId': await Api.deviceId()}); } catch (_) {}
     await GeofenceService.clear();
     await Api.setToken(null);

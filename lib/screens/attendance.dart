@@ -6,6 +6,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
+import '../services/outbox.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
 import 'widgets.dart';
@@ -26,19 +27,31 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   bool busy = false;
   bool _autoPrompted = false;
   DateTime? arrivedAt;
+  bool offline = false; // showing saved data, server not reachable
+  List<String> pendingToday = []; // punches saved offline today, not yet sent
 
   @override
   void initState() {
     super.initState();
+    Outbox.synced.addListener(load);
     load();
+  }
+
+  @override
+  void dispose() {
+    Outbox.synced.removeListener(load);
+    super.dispose();
   }
 
   Future<void> load() async {
     try {
-      final d = await Api.get('/me/attendance/today');
+      final (d, cached) = await Api.getCached('/me/attendance/today');
+      final pend = await Outbox.pendingPunchesToday();
       final p = await SharedPreferences.getInstance();
       final a = DateTime.tryParse(p.getString('arrivedAt') ?? '');
-      if (mounted) setState(() { data = d; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
+      // Saved data from an earlier day says nothing about today.
+      final stale = cached && d['record'] != null && !(d['record']['date'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10));
+      if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
       // Auto prompt: at the office and not checked in yet -> ask to confirm once per app open.
       final radius = (office?['radiusM'] as num?)?.toDouble();
@@ -51,7 +64,27 @@ class AttendanceScreenState extends State<AttendanceScreen> {
 
   Map? get rec => data?['record'];
   Map? get office => data?['office'];
-  String get nextType => rec?['checkIn'] == null ? 'CHECK_IN' : (rec?['checkOut'] == null ? 'CHECK_OUT' : 'DONE');
+  bool get _checkedIn => rec?['checkIn'] != null || pendingToday.contains('CHECK_IN');
+  bool get _checkedOut => rec?['checkOut'] != null || pendingToday.contains('CHECK_OUT');
+  String get nextType => !_checkedIn ? 'CHECK_IN' : (!_checkedOut ? 'CHECK_OUT' : 'DONE');
+
+  /// Live status for the admin dashboard (reached office / verifying). Best effort: never blocks the employee.
+  void _presence(String stage, {String? method}) {
+    Api.presence(stage, lat: pos?.latitude, lng: pos?.longitude, method: method).catchError((_) => null);
+  }
+
+  /// Sends the punch, or saves it on the phone if there is no internet. Returns true if saved offline.
+  Future<bool> _send(String type, {File? photo, String? method}) async {
+    try {
+      await Outbox.flush(); // older offline items must reach the server first
+      if ((await Outbox.items()).isNotEmpty) throw OfflineException();
+      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method);
+      return false;
+    } on OfflineException {
+      await Outbox.addPunch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method);
+      return true;
+    }
+  }
 
   Future<bool> locate({bool silent = false}) async {
     if (!await Geolocator.isLocationServiceEnabled()) {
@@ -84,6 +117,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     final type = nextType;
     if (type == 'DONE' || busy) return;
     setState(() { busy = true; step = 'Checking your location…'; });
+    var verifying = false, submitted = false;
     try {
       if (!await locate()) return;
       final radius = (office?['radiusM'] as num?)?.toDouble() ?? 0;
@@ -99,12 +133,14 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         final auth = LocalAuthentication();
         final canBio = await auth.isDeviceSupported() && await auth.canCheckBiometrics.catchError((_) => false);
         String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
+        if (type == 'CHECK_IN') { verifying = true; _presence('VERIFYING', method: choice); }
         if (choice == null) {
           choice = canBio ? await _chooseMethod(type) : 'selfie';
           if (choice == null) return;
+          if (type == 'CHECK_IN') _presence('VERIFYING', method: choice);
         }
         if (choice == 'biometric') {
-          if (!canBio) { toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true); if (vm == 'BIOMETRIC') return; choice = 'selfie'; }
+          if (!canBio) { toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true); if (vm == 'BIOMETRIC') return; choice = 'selfie'; if (type == 'CHECK_IN') _presence('VERIFYING', method: choice); }
           else {
             setState(() => step = 'Confirm with fingerprint or face…');
             final ok = await auth.authenticate(localizedReason: type == 'CHECK_IN' ? 'Confirm your check-in' : 'Confirm your check-out', options: const AuthenticationOptions(stickyAuth: true)).catchError((_) => false);
@@ -130,14 +166,20 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         if (ok != true) return;
       }
       setState(() => step = 'Submitting…');
-      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, arrivedAt: type == 'CHECK_IN' ? arrivedAt?.toUtc().toIso8601String() : null);
+      submitted = true;
+      final saved = await _send(type, photo: photo, method: method);
       if (type == 'CHECK_IN') (await SharedPreferences.getInstance()).remove('arrivedAt');
-      toast(context, type == 'CHECK_IN' ? 'Checked in successfully' : 'Checked out successfully');
+      if (!mounted) return;
+      toast(context, saved
+          ? 'No internet. ${type == 'CHECK_IN' ? 'Check-in' : 'Check-out'} saved on your phone with its time and will be sent automatically.'
+          : type == 'CHECK_IN' ? 'Checked in successfully' : 'Checked out successfully');
       await load();
       widget.onChanged();
     } catch (e) {
+      submitted = false;
       if (mounted) toast(context, e.toString(), error: true);
     } finally {
+      if (verifying && !submitted) _presence('CANCELLED');
       if (mounted) setState(() { busy = false; step = ''; });
     }
   }
@@ -162,8 +204,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   Future<void> breakToggle(bool start) async {
     if (!await locate()) return;
     try {
-      await Api.punch(type: start ? 'BREAK_START' : 'BREAK_END', lat: pos!.latitude, lng: pos!.longitude);
-      toast(context, start ? 'Break started' : 'Break ended');
+      final saved = await _send(start ? 'BREAK_START' : 'BREAK_END');
+      if (!mounted) return;
+      toast(context, '${start ? 'Break started' : 'Break ended'}${saved ? ' (saved offline, will sync)' : ''}');
       load();
     } catch (e) {
       toast(context, e.toString(), error: true);
@@ -183,6 +226,26 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         color: C.primary,
         onRefresh: load,
         child: ListView(padding: const EdgeInsets.all(16), children: [
+          ValueListenableBuilder<int>(
+            valueListenable: Outbox.pending,
+            builder: (_, n, __) => n == 0 && !offline ? const SizedBox.shrink() : Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFFCF3E4), borderRadius: r6, border: Border.all(color: const Color(0xFFF0D9AE))),
+                child: Row(children: [
+                  Icon(n > 0 ? Icons.cloud_upload_outlined : Icons.wifi_off, size: 20, color: const Color(0xFF9A6516)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    n > 0 ? '$n attendance ${n == 1 ? 'entry' : 'entries'} saved on this phone. ${offline ? 'Will be sent automatically when internet is back.' : 'Sending…'}'
+                        : 'No internet. Showing your last saved data. You can still check in or out.',
+                    style: const TextStyle(color: Color(0xFF7A5010), fontSize: 13),
+                  )),
+                  if (n > 0) TextButton(onPressed: () async { await Outbox.flush(); await load(); }, child: const Text('Retry')),
+                ]),
+              ),
+            ),
+          ),
           Box(child: Column(children: [
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 250),
@@ -220,7 +283,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           ])),
           const SectionTitle('Today'),
           Box(child: Column(children: [
-            KV('Status', rec == null ? 'Not checked in' : statusLabel(rec!['checkOut'] == null && rec!['checkIn'] != null ? 'WORKING' : rec!['status'])),
+            KV('Status', pendingToday.isNotEmpty ? '${_checkedOut ? 'Checked out' : 'Checked in'} (waiting to sync)' : rec == null ? 'Not checked in' : statusLabel(rec!['checkOut'] == null && rec!['checkIn'] != null ? 'WORKING' : rec!['status'])),
             KV('Check-in', fmtT(rec?['checkIn'])),
             KV('Check-out', fmtT(rec?['checkOut'])),
             KV('Late by', (rec?['lateMinutes'] ?? 0) > 0 ? '${rec!['lateMinutes']} min' : '–'),

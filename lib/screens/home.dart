@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/api.dart';
+import '../services/outbox.dart';
 import '../theme.dart';
 import 'notifications.dart';
 import 'widgets.dart';
@@ -24,14 +25,28 @@ class HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    Outbox.synced.addListener(load);
     load();
+  }
+
+  @override
+  void dispose() {
+    Outbox.synced.removeListener(load);
+    super.dispose();
   }
 
   Future<void> load() async {
     try {
-      final r = await Future.wait([Api.get('/auth/me'), Api.get('/me/attendance/today'), Api.get('/me/attendance/history'), Api.get('/notifications/unread-count')]);
+      final r = await Future.wait([Api.getCached('/auth/me'), Api.getCached('/me/attendance/today'), Api.getCached('/me/attendance/history')]);
+      final offline = r.any((x) => x.$2);
+      var t = r[1].$1;
+      if (offline && t['record'] != null && !(t['record']['date'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10))) t = {...t, 'record': null};
       if (!mounted) return;
-      setState(() { me = r[0]; today = r[1]; history = r[2]; unread = r[3]['count']; error = null; });
+      setState(() { me = r[0].$1; today = t; history = r[2].$1; error = offline ? 'No internet. Showing your last saved data.' : null; });
+      if (!offline) {
+        final n = await Api.get('/notifications/unread-count');
+        if (mounted) setState(() => unread = n['count']);
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
