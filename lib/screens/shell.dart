@@ -82,8 +82,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     await Notify.requestPermission();
     if (mounted) await Updater.check(context);
     if (isWeb) await WebPush.resubscribe();
-    // Web app: no background geofencing, so watch the location while the app is open (office is known by now).
-    if (isWeb && mounted) ZoneWatch.start(() { if (mounted) Notify.openPayload.value = 'arrived'; });
     try {
       final (t, _) = await Api.getCached('/me/attendance/today');
       final o = t['office'];
@@ -95,6 +93,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     await Api.getCached('/leave/holidays').catchError((_) => (null, true));
     await Api.getCached('/leave/requests?status=APPROVED').catchError((_) => (null, true));
     await Reminders.sync();
+    // Web app: no background geofencing, so watch the location while the app is open (office is known by now).
+    if (isWeb && mounted) ZoneWatch.start(() { if (mounted) Notify.openPayload.value = 'arrived'; });
   }
 
   @override
