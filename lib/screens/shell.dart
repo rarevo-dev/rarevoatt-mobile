@@ -44,8 +44,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _onPayload();
       _setup();
     });
-    // Web app: no background geofencing, so watch the location while the app is open.
-    if (isWeb) ZoneWatch.start(() { if (mounted) Notify.openPayload.value = 'arrived'; });
     // Offline attendance: send on open and keep retrying every 30 s while anything is waiting.
     Outbox.flush();
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) { if (Outbox.pending.value > 0) Outbox.flush(); });
@@ -84,6 +82,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     await Notify.requestPermission();
     if (mounted) await Updater.check(context);
     if (isWeb) await WebPush.resubscribe();
+    // Web app: no background geofencing, so watch the location while the app is open (office is known by now).
+    if (isWeb && mounted) ZoneWatch.start(() { if (mounted) Notify.openPayload.value = 'arrived'; });
     try {
       final (t, _) = await Api.getCached('/me/attendance/today');
       final o = t['office'];

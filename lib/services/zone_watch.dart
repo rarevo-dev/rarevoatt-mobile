@@ -14,6 +14,10 @@ class ZoneWatch {
 
   static void start(void Function() onArrived) {
     _sub?.cancel();
+    _inside = null;
+    // Check the current position right away, then follow movement.
+    Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)))
+        .then((p) => _onPosition(p, onArrived), onError: (_) {});
     _sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 15))
         .listen((p) => _onPosition(p, onArrived), onError: (_) {});
   }
