@@ -1,13 +1,14 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
 import '../services/day_state.dart';
 import '../services/outbox.dart';
+import '../services/platform.dart';
+import '../services/verify.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
 import 'widgets.dart';
@@ -75,14 +76,14 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   /// Sends the punch, or saves it on the phone if there is no internet. Returns true if saved offline.
-  Future<bool> _send(String type, {File? photo, String? method}) async {
+  Future<bool> _send(String type, {Uint8List? photo, String? method, String? webauthn}) async {
     try {
       await Outbox.flush(); // older offline items must reach the server first
       if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method);
+      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, webauthn: webauthn);
       return false;
     } on OfflineException {
-      await Outbox.addPunch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method);
+      await Outbox.addPunch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, webauthn: webauthn);
       return true;
     }
   }
@@ -152,13 +153,13 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         toast(context, 'You are ${distance!.round()} m from ${office?['name']}. Move within $radius m.', error: true);
         return;
       }
-      File? photo;
+      Uint8List? photo;
+      String? webauthn;
       String? method;
       final vm = (data?['shift']?['verifyMethod'] ?? 'EITHER') as String;
       final needVerify = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
       if (needVerify) {
-        final auth = LocalAuthentication();
-        final canBio = await auth.isDeviceSupported() && await auth.canCheckBiometrics.catchError((_) => false);
+        final canBio = await Verify.biometricAvailable();
         String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
         if (type == 'CHECK_IN') { verifying = true; _presence('VERIFYING', method: choice); }
         if (choice == null) {
@@ -170,17 +171,30 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           if (!canBio) { toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true); if (vm == 'BIOMETRIC') return; choice = 'selfie'; if (type == 'CHECK_IN') _presence('VERIFYING', method: choice); }
           else {
             setState(() => step = 'Confirm with fingerprint or face…');
-            final ok = await auth.authenticate(localizedReason: type == 'CHECK_IN' ? 'Confirm your check-in' : 'Confirm your check-out', options: const AuthenticationOptions(stickyAuth: true)).catchError((_) => false);
-            if (!ok) { toast(context, 'Not confirmed', error: true); return; }
-            method = 'biometric';
+            String? proof;
+            try {
+              proof = await Verify.biometric(type == 'CHECK_IN' ? 'Confirm your check-in' : 'Confirm your check-out');
+            } on OfflineException {
+              // Web app passkeys are checked by the server; with no internet use a selfie instead.
+              if (vm == 'BIOMETRIC') { toast(context, 'No internet. Face ID check-in needs internet; try again when online.', error: true); return; }
+              toast(context, 'No internet for Face ID. Take a selfie instead.');
+              choice = 'selfie';
+            } catch (_) {
+              proof = null;
+            }
+            if (choice == 'biometric') {
+              if (proof == null) { toast(context, 'Not confirmed', error: true); return; }
+              method = 'biometric';
+              if (proof.isNotEmpty) webauthn = proof;
+            }
           }
         }
         if (choice == 'selfie') {
-          if (!(await Permission.camera.request()).isGranted) { toast(context, 'Camera permission is needed for the attendance selfie', error: true); return; }
+          if (!isWeb && !(await Permission.camera.request()).isGranted) { toast(context, 'Camera permission is needed for the attendance selfie', error: true); return; }
           setState(() => step = 'Take a selfie…');
           final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
           if (x == null) { toast(context, 'Selfie cancelled'); return; }
-          photo = File(x.path);
+          photo = await x.readAsBytes();
           method = 'selfie';
         }
       } else {
@@ -194,7 +208,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       }
       setState(() => step = 'Submitting…');
       submitted = true;
-      final saved = await _send(type, photo: photo, method: method);
+      final saved = await _send(type, photo: photo, method: method, webauthn: webauthn);
       if (type == 'CHECK_IN') (await SharedPreferences.getInstance()).remove('arrivedAt');
       if (!mounted) return;
       toast(context, saved

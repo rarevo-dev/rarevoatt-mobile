@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/api.dart';
 import '../services/outbox.dart';
+import '../services/web_push.dart';
 import '../theme.dart';
 import 'notifications.dart';
 import 'widgets.dart';
@@ -74,6 +75,15 @@ class HomeScreenState extends State<HomeScreen> {
         onRefresh: load,
         child: ListView(padding: const EdgeInsets.all(16), children: [
           if (error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(error!, style: const TextStyle(color: C.danger))),
+          if (WebPush.needsPermission) Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Box(child: Row(children: [
+              const Icon(Icons.notifications_active_outlined, color: C.primary),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('Turn on notifications for shift reminders and check-in alerts.', style: TextStyle(fontSize: 13))),
+              TextButton(onPressed: () async { final ok = await WebPush.enable().catchError((_) => false); if (mounted) { toast(context, ok ? 'Notifications on' : 'Notifications are blocked. Allow them in your browser settings.', error: !ok); setState(() {}); } }, child: const Text('Turn on')),
+            ])),
+          ),
           Text('$greet,', style: const TextStyle(color: C.muted)),
           Text(me?['name'] ?? '…', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           const SizedBox(height: 2),

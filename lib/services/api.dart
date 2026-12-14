@@ -1,19 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'net_errors.dart';
 
 /// Backend base URL, set at build time: --dart-define=API_URL=https://att.example.com
-const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:4000');
+/// The web app is served from the same site as the API, so it uses that site by default.
+const _apiUrl = String.fromEnvironment('API_URL', defaultValue: '');
+String get apiUrl => _apiUrl.isNotEmpty ? _apiUrl : kIsWeb ? Uri.base.origin : 'http://10.0.2.2:4000';
 
 class ApiException implements Exception {
   final int status;
   final String message;
-  ApiException(this.status, this.message);
+  final Map body; // full error body, e.g. code DEVICE_LOCKED with activeDevice
+  ApiException(this.status, this.message, [this.body = const {}]);
+  String? get code => body['code'] as String?;
   @override
   String toString() => message;
 }
@@ -26,6 +31,9 @@ class OfflineException implements Exception {
 
 class Api {
   static const _storage = FlutterSecureStorage();
+
+  /// Set when the server ends this device's session (logged out by an admin or on another request).
+  static final ValueNotifier<String?> loggedOut = ValueNotifier(null);
   static String? _token;
 
   static Future<String?> token() async => _token ??= await _storage.read(key: 'token');
@@ -51,7 +59,10 @@ class Api {
     final body = r.body.isEmpty ? null : (() { try { return jsonDecode(r.body); } catch (_) { return null; } })();
     if (r.statusCode >= 400) {
       final m = body is Map ? body['message'] : null;
-      throw ApiException(r.statusCode, m is List ? m.join(', ') : (m?.toString() ?? 'Something went wrong'));
+      if (r.statusCode == 401 && m == 'DEVICE_LOGGED_OUT') {
+        loggedOut.value = 'You were logged out on this device by your admin or because your ID was logged in elsewhere.';
+      }
+      throw ApiException(r.statusCode, m is List ? m.join(', ') : (m?.toString() ?? 'Something went wrong'), body is Map ? body : const {});
     }
     return body;
   }
@@ -60,14 +71,13 @@ class Api {
   static Future<T> _net<T>(Future<T> Function() f) async {
     try {
       return await f();
-    } on SocketException {
-      throw OfflineException();
     } on TimeoutException {
-      throw OfflineException();
-    } on HandshakeException {
       throw OfflineException();
     } on http.ClientException {
       throw OfflineException();
+    } catch (e) {
+      if (isPlatformNetworkError(e)) throw OfflineException();
+      rethrow;
     }
   }
 
@@ -105,11 +115,12 @@ class Api {
     required String type,
     required double lat,
     required double lng,
-    File? photo,
+    Uint8List? photo,
     String source = 'app',
     String? method,
     String? clientId,
     DateTime? capturedAt,
+    String? webauthn,
   }) =>
       _net(() async {
         final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
@@ -121,13 +132,14 @@ class Api {
             'source': source,
             'clientId': clientId ?? const Uuid().v4(),
             if (method != null) 'method': method,
+            if (webauthn != null) 'webauthn': webauthn,
             if (capturedAt != null) ...{
               'offline': 'true',
               'capturedAt': capturedAt.toUtc().toIso8601String(),
               'deviceNow': DateTime.now().toUtc().toIso8601String(),
             },
           });
-        if (photo != null) req.files.add(await http.MultipartFile.fromPath('photo', photo.path, contentType: MediaType('image', 'jpeg')));
+        if (photo != null) req.files.add(http.MultipartFile.fromBytes('photo', photo, filename: 'selfie.jpg', contentType: MediaType('image', 'jpeg')));
         final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
         return _handle(res);
       });

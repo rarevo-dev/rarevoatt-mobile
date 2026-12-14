@@ -25,8 +25,9 @@ dependencies:
   google_fonts: ^6.2.1
   permission_handler: ^11.3.1
   local_auth: ^2.3.0
-  path_provider: ^2.1.6
   timezone: ^0.10.1
+  device_info_plus: ^12.4.0
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

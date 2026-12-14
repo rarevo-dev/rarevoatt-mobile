@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import '../services/api.dart';
 import '../services/day_state.dart';
+import '../services/platform.dart';
+import '../services/zone_watch.dart';
+import '../services/web_push.dart';
 import '../services/geofence.dart';
 import 'dart:async';
 import '../services/notify.dart';
@@ -41,6 +44,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _onPayload();
       _setup();
     });
+    // Web app: no background geofencing, so watch the location while the app is open.
+    if (isWeb) ZoneWatch.start(() { if (mounted) Notify.openPayload.value = 'arrived'; });
     // Offline attendance: send on open and keep retrying every 30 s while anything is waiting.
     Outbox.flush();
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) { if (Outbox.pending.value > 0) Outbox.flush(); });
@@ -51,6 +56,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     Notify.openPayload.removeListener(_onPayload);
     UiPort.close();
+    ZoneWatch.stop();
     _syncTimer?.cancel();
     super.dispose();
   }
@@ -77,6 +83,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _setup() async {
     await Notify.requestPermission();
     if (mounted) await Updater.check(context);
+    if (isWeb) await WebPush.resubscribe();
     try {
       final (t, _) = await Api.getCached('/me/attendance/today');
       final o = t['office'];

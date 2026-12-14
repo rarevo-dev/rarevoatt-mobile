@@ -24,6 +24,7 @@ Future<void> main() async {
       } on ApiException catch (e) {
         if (e.status == 401 || e.status == 403) {
           await Api.setToken(null);
+          if (e.message == 'DEVICE_LOGGED_OUT') start = const LoginScreen(message: 'You were logged out on this device by your admin. Log in again to continue.');
         } else {
           start = const Shell();
         }
@@ -34,10 +35,19 @@ Future<void> main() async {
   } catch (e) {
     debugPrint('Startup failed: $e');
   }
+  Api.loggedOut.addListener(_onLoggedOut);
   runApp(RarevoAtt(home: start));
 }
 
 final navKey = GlobalKey<NavigatorState>();
+
+/// The server ended this device's session (admin logged it out): go back to the login screen.
+void _onLoggedOut() async {
+  final m = Api.loggedOut.value;
+  if (m == null) return;
+  await Api.setToken(null);
+  navKey.currentState?.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => LoginScreen(message: m)), (_) => false);
+}
 
 class RarevoAtt extends StatelessWidget {
   final Widget home;

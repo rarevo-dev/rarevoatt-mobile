@@ -1,13 +1,16 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import '../services/api.dart';
+import '../services/device.dart';
+import '../services/platform.dart';
+import '../services/web_bridge.dart';
 import '../theme.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// Shown above the form, e.g. why this device was logged out.
+  final String? message;
+  const LoginScreen({super.key, this.message});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -20,14 +23,22 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> login() async {
     setState(() { busy = true; error = null; });
     try {
-      final info = await PackageInfo.fromPlatform();
-      final r = await Api.post('/auth/employee/login', {
-        'employeeCode': id.text.trim(), 'password': pw.text,
-        'deviceId': await Api.deviceId(), 'platform': Platform.isIOS ? 'IOS' : 'ANDROID', 'appVersion': '${info.version}+${info.buildNumber}',
-      });
+      // Device details and location are recorded with every login (admins see them).
+      final device = await Device.withLocation();
+      final r = await Api.post('/auth/employee/login', {'employeeCode': id.text.trim(), 'password': pw.text, ...device});
       await Api.setToken(r['token']);
+      Api.loggedOut.value = null;
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => r['mustChangePassword'] == true ? const ChangePasswordScreen(forced: true) : const Shell()), (_) => false);
+    } on ApiException catch (e) {
+      if (e.code == 'DEVICE_LOCKED' && mounted) {
+        setState(() => error = null);
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => DeviceLockedScreen(employeeCode: id.text.trim(), password: pw.text, info: e.body, message: e.message)));
+      } else {
+        setState(() => error = e.message);
+      }
+    } on OfflineException {
+      setState(() => error = 'No internet. Connect to log in.');
     } catch (e) {
       setState(() => error = e.toString());
     } finally {
@@ -60,6 +71,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Center(child: Text('Welcome to RarevoAtt', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
                   const SizedBox(height: 4),
                   const Center(child: Text('Sign in with the Employee ID from your admin.', style: TextStyle(color: C.muted))),
+                  if (isWeb && WebBridge.isIOS && !WebBridge.isStandalone) ...[const SizedBox(height: 16), const _InstallTip()],
+                  if (widget.message != null) Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFCF3E4), borderRadius: r6), child: Text(widget.message!, style: const TextStyle(color: Color(0xFF7A5010), fontSize: 13))),
+                  ),
                   const SizedBox(height: 28),
                   TextField(controller: id, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Employee ID', hintText: 'RVA0001', prefixIcon: Icon(Icons.badge_outlined, size: 20))),
                   const SizedBox(height: 12),
@@ -67,12 +83,93 @@ class _LoginScreenState extends State<LoginScreen> {
                   Align(alignment: Alignment.centerRight, child: TextButton(onPressed: forgot, child: const Text('Forgot password?'))),
                   if (error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(error!, style: const TextStyle(color: C.danger))),
                   FilledButton(onPressed: busy ? null : login, child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Login')),
+                  const SizedBox(height: 12),
+                  const Text('Your ID works on one device at a time. Your device and location are recorded when you log in or out.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
                 ]),
               ),
             ),
           ),
         ),
       );
+}
+
+/// iPhone Safari: how to add the web app to the home screen (needed for notifications and full screen).
+class _InstallTip extends StatelessWidget {
+  const _InstallTip();
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: C.light, borderRadius: r6),
+        child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.add_to_home_screen, color: C.primary, size: 22),
+          SizedBox(width: 10),
+          Expanded(child: Text('Install the app: tap the Share button in Safari, then "Add to Home Screen". Open RarevoAtt from your home screen to get notifications.', style: TextStyle(fontSize: 13))),
+        ]),
+      );
+}
+
+/// Shown when this ID is already logged in on another device: log out there, or ask the admin (with a note).
+class DeviceLockedScreen extends StatefulWidget {
+  final String employeeCode, password, message;
+  final Map info;
+  const DeviceLockedScreen({super.key, required this.employeeCode, required this.password, required this.info, required this.message});
+  @override
+  State<DeviceLockedScreen> createState() => _DeviceLockedScreenState();
+}
+
+class _DeviceLockedScreenState extends State<DeviceLockedScreen> {
+  final note = TextEditingController();
+  bool busy = false;
+  late bool sent = widget.info['requestPending'] == true;
+
+  Future<void> send() async {
+    setState(() => busy = true);
+    try {
+      final device = await Device.withLocation();
+      final r = await Api.post('/auth/employee/device-request', {'employeeCode': widget.employeeCode, 'password': widget.password, 'note': note.text.trim(), ...device});
+      if (!mounted) return;
+      setState(() => sent = true);
+      toast(context, r['message'] ?? 'Request sent');
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final other = widget.info['activeDevice'] as Map?;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Logged in on another device')),
+      body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(padding: const EdgeInsets.all(20), children: [
+        const Icon(Icons.phonelink_lock, size: 56, color: C.warning),
+        const SizedBox(height: 12),
+        Text(widget.message, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15)),
+        if (other != null) Padding(padding: const EdgeInsets.only(top: 14), child: Box(child: Row(children: [
+          Icon(other['platform'] == 'WEB' ? Icons.language : Icons.smartphone, color: C.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Logged in on', style: TextStyle(color: C.muted, fontSize: 12)),
+            Text('${other['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          ])),
+        ]))),
+        const SectionTitle('Option 1: log out on that device'),
+        const Text('Open RarevoAtt on your other device, go to Profile and tap Log out. Then log in here.', style: TextStyle(color: C.muted)),
+        const SectionTitle('Option 2: ask your admin'),
+        if (sent) Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: C.light, borderRadius: r6),
+          child: const Text('Request sent. Your admin will log out your other device. Then come back and log in here.', style: TextStyle(color: C.primary)),
+        ),
+        const SizedBox(height: 10),
+        TextField(controller: note, maxLines: 3, maxLength: 500, decoration: const InputDecoration(labelText: 'Note for your admin', hintText: 'e.g. My old phone is broken, I am using this phone now')),
+        FilledButton.icon(onPressed: busy ? null : send, icon: const Icon(Icons.send, size: 18), label: Text(sent ? 'Send again with this note' : 'Send request to admin')),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Back to login')),
+      ])))),
+    );
+  }
 }
 
 class ChangePasswordScreen extends StatefulWidget {

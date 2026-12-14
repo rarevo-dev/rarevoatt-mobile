@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../services/api.dart';
+import '../services/device.dart';
 import '../services/geofence.dart';
 import '../services/outbox.dart';
 import '../services/updater.dart';
@@ -40,7 +41,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     await Outbox.clear();
     await Api.clearCache();
-    try { await Api.post('/auth/logout', {'deviceId': await Api.deviceId()}); } catch (_) {}
+    // The logout and where it happened are recorded for the admin; this device can then be replaced by another.
+    try { await Api.post('/auth/logout', await Device.withLocation()); } catch (_) {}
     await GeofenceService.clear();
     await Api.setToken(null);
     if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);

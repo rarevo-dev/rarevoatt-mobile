@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
@@ -51,15 +49,9 @@ class Outbox {
     await _save(list);
   }
 
-  /// Saves a check-in / check-out / break for later. The selfie is copied into app storage so it survives.
-  static Future<void> addPunch({required String type, required double lat, required double lng, File? photo, String? method, String source = 'app', DateTime? at}) async {
+  /// Saves a check-in / check-out / break for later, selfie included (kept in app storage).
+  static Future<void> addPunch({required String type, required double lat, required double lng, Uint8List? photo, String? method, String source = 'app', DateTime? at, String? webauthn}) async {
     final id = const Uuid().v4();
-    String? photoPath;
-    if (photo != null) {
-      final dir = Directory('${(await getApplicationSupportDirectory()).path}/outbox');
-      await dir.create(recursive: true);
-      photoPath = (await photo.copy('${dir.path}/$id.jpg')).path;
-    }
     await _add({
       'id': id,
       'kind': 'punch',
@@ -67,7 +59,8 @@ class Outbox {
       'lat': lat,
       'lng': lng,
       'method': method,
-      'photo': photoPath,
+      if (photo != null) 'photo64': base64Encode(photo),
+      if (webauthn != null) 'webauthn': webauthn,
       'source': source,
       'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
     });
@@ -101,12 +94,12 @@ class Outbox {
     for (final it in await items()) {
       try {
         if (it['kind'] == 'punch') {
-          final photo = it['photo'] == null ? null : File(it['photo']);
           await Api.punch(
             type: it['type'],
             lat: (it['lat'] as num).toDouble(),
             lng: (it['lng'] as num).toDouble(),
-            photo: photo != null && photo.existsSync() ? photo : null,
+            photo: it['photo64'] == null ? null : base64Decode(it['photo64']),
+            webauthn: it['webauthn'],
             method: it['method'],
             source: (it['source'] as String?) ?? 'app',
             clientId: it['id'], // the server ignores a repeat of the same id
@@ -129,18 +122,12 @@ class Outbox {
         break;
       }
       await _remove(it['id']);
-      if (it['photo'] != null) await File(it['photo']).delete().catchError((_) => File(''));
     }
     if (sent > 0) synced.value++;
   }
 
   /// Removes everything (used on logout).
-  static Future<void> clear() async {
-    for (final it in await items()) {
-      if (it['photo'] != null) await File(it['photo']).delete().catchError((_) => File(''));
-    }
-    await _save([]);
-  }
+  static Future<void> clear() => _save([]);
 
   static String _label(String t) => {'CHECK_IN': 'Check-in', 'CHECK_OUT': 'Check-out', 'BREAK_START': 'Break start', 'BREAK_END': 'Break end'}[t] ?? t;
   static String _time(String iso) {

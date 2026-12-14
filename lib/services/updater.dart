@@ -1,10 +1,10 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme.dart';
 import 'api.dart';
+import 'platform.dart';
 
 /// Checks the server for a newer build and shows an in-app update popup.
 /// Android: downloads the APK inside the app and opens the system installer.
@@ -13,10 +13,10 @@ class Updater {
   static bool _shown = false;
 
   static Future<void> check(BuildContext context) async {
-    if (_shown) return;
+    if (_shown || isWeb) return; // the web app always loads the latest version
     try {
       final info = await PackageInfo.fromPlatform();
-      final r = await Api.get('/app/latest', {'platform': Platform.isIOS ? 'IOS' : 'ANDROID', 'build': info.buildNumber});
+      final r = await Api.get('/app/latest', {'platform': platformName(), 'build': info.buildNumber});
       if (r['updateAvailable'] != true || r['downloadUrl'] == null || !context.mounted) return;
       _shown = true;
       await showDialog(context: context, barrierDismissible: r['mandatory'] != true, builder: (_) => _UpdateDialog(r: r, current: info.version));
@@ -38,7 +38,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
 
   Future<void> start() async {
     final url = widget.r['downloadUrl'] as String;
-    if (Platform.isIOS) {
+    if (platformName() == 'IOS') {
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       return;
     }
@@ -83,7 +83,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         ]),
         actions: [
           if (!mandatory && progress == null) TextButton(onPressed: () => Navigator.pop(context), child: const Text('Later')),
-          if (progress == null) FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 40)), onPressed: start, child: Text(Platform.isIOS ? 'Open' : 'Update now')),
+          if (progress == null) FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 40)), onPressed: start, child: Text(platformName() == 'IOS' ? 'Open' : 'Update now')),
         ],
       ),
     );
