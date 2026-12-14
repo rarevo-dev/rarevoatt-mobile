@@ -6,6 +6,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
+import '../services/day_state.dart';
 import '../services/outbox.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
@@ -57,7 +58,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final radius = (office?['radiusM'] as num?)?.toDouble();
       if (!_autoPrompted && nextType == 'CHECK_IN' && distance != null && radius != null && distance! <= radius && mounted) {
         _autoPrompted = true;
-        punch();
+        prompt('CHECK_IN', reason: 'arrived');
       }
     } catch (_) {}
   }
@@ -107,11 +108,37 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     return true;
   }
 
-  /// Opened from an arrival / check-out notification.
-  Future<void> prompt(String type) async {
+  /// Opened from an arrival / shift / check-out notification, or the app noticed the employee is at the office.
+  /// Check-in first asks "Check in now?", then the fingerprint/face/selfie popup follows.
+  Future<void> prompt(String type, {String? reason}) async {
     await load();
-    if (nextType == type && mounted) punch();
+    if (nextType != type || !mounted || busy) return;
+    if (type == 'CHECK_OUT') return punch(); // asks "Check out now?" itself
+    final office = office0?['name'] ?? 'the office';
+    final arr = arrivedAt;
+    final shiftStart = data?['shift']?['startTime'] as String?;
+    final title = reason == 'shift_start' ? 'Your shift has started' : 'You are at $office';
+    final body = reason == 'shift_start'
+        ? 'Shift time ${shiftStart ?? ''}. Check in now?'
+        : arr != null ? 'You arrived at ${fmtT(arr.toIso8601String())}. That time will be your check-in time. Check in now?' : 'Check in now?';
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        shape: const RoundedRectangleBorder(borderRadius: r6),
+        icon: Icon(reason == 'shift_start' ? Icons.schedule : Icons.location_on, color: C.primary, size: 36),
+        title: Text(title, textAlign: TextAlign.center),
+        content: Text(body, textAlign: TextAlign.center),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
+          FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.login, size: 18), label: const Text('Check in')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await punch();
   }
+
+  Map? get office0 => office;
 
   Future<void> punch() async {
     final type = nextType;
@@ -174,6 +201,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           ? 'No internet. ${type == 'CHECK_IN' ? 'Check-in' : 'Check-out'} saved on your phone with its time and will be sent automatically.'
           : type == 'CHECK_IN' ? 'Checked in successfully' : 'Checked out successfully');
       await load();
+      await Reminders.sync();
       widget.onChanged();
     } catch (e) {
       submitted = false;

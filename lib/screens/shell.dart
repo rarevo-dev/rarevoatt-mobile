@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api.dart';
+import '../services/day_state.dart';
 import '../services/geofence.dart';
 import 'dart:async';
 import '../services/notify.dart';
@@ -22,12 +23,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final attKey = GlobalKey<AttendanceScreenState>();
   final homeKey = GlobalKey<HomeScreenState>();
   Timer? _syncTimer;
+  bool _visible = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Notify.openPayload.addListener(_onPayload);
+    // Arrival detected in the background while the app is on screen: show the check-in popup right away.
+    UiPort.listen((m) {
+      if (m == 'arrived' && _visible && mounted) {
+        Notify.cancel(1);
+        Notify.openPayload.value = 'arrived';
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _onPayload();
       _setup();
@@ -41,12 +50,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Notify.openPayload.removeListener(_onPayload);
+    UiPort.close();
     _syncTimer?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    _visible = s == AppLifecycleState.resumed;
     if (s == AppLifecycleState.resumed) {
       Outbox.flush();
       homeKey.currentState?.load();
@@ -59,7 +70,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (p == null) return;
     Notify.openPayload.value = null;
     setState(() => tab = 1);
-    WidgetsBinding.instance.addPostFrameCallback((_) => attKey.currentState?.prompt(p == 'checkout' ? 'CHECK_OUT' : 'CHECK_IN'));
+    // 'arrived' (reached the office), 'shift_start' (shift reminder), 'checkin' (older app), 'checkout'.
+    WidgetsBinding.instance.addPostFrameCallback((_) => attKey.currentState?.prompt(p == 'checkout' ? 'CHECK_OUT' : 'CHECK_IN', reason: p));
   }
 
   Future<void> _setup() async {
@@ -72,6 +84,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         await GeofenceService.register(lat: (o['latitude'] as num).toDouble(), lng: (o['longitude'] as num).toDouble(), radius: (o['radiusM'] as num).toDouble());
       }
     } catch (_) {}
+    // Saved on the phone for offline use: holidays and approved leave (no reminders on those days).
+    await Api.getCached('/leave/holidays').catchError((_) => (null, true));
+    await Api.getCached('/leave/requests?status=APPROVED').catchError((_) => (null, true));
+    await Reminders.sync();
   }
 
   @override

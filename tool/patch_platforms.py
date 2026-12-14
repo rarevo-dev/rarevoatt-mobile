@@ -4,7 +4,8 @@ import re, pathlib
 m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
 perms = ['INTERNET', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA',
-         'POST_NOTIFICATIONS', 'USE_BIOMETRIC', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE']
+         'POST_NOTIFICATIONS', 'USE_BIOMETRIC', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE',
+         'USE_FULL_SCREEN_INTENT', 'VIBRATE']
 add = ''.join(f'    <uses-permission android:name="android.permission.{p}"/>\n' for p in perms if p not in s)
 s = s.replace('<application', add + '    <application', 1)
 s = s.replace('android:label="rarevoatt"', 'android:label="RarevoAtt"')
@@ -22,6 +23,21 @@ if 'NativeGeofenceBroadcastReceiver' not in s:
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
         </receiver>
         <service android:name="com.chunkytofustudios.native_geofence.NativeGeofenceForegroundService" android:foregroundServiceType="location" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+    </application>''')
+# Check-in popup over the lock screen (full-screen notification opens the app)
+if 'android:showWhenLocked' not in s:
+    s = s.replace('android:name=".MainActivity"', 'android:name=".MainActivity"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"', 1)
+# Shift reminders scheduled on the phone (flutter_local_notifications), kept after a restart
+if 'ScheduledNotificationReceiver' not in s:
+    s = s.replace('</application>', '''        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
     </application>''')
 # ota_update needs a FileProvider
 if 'ota_update_provider' not in s:

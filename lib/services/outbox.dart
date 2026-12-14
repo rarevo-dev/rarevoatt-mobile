@@ -52,7 +52,7 @@ class Outbox {
   }
 
   /// Saves a check-in / check-out / break for later. The selfie is copied into app storage so it survives.
-  static Future<void> addPunch({required String type, required double lat, required double lng, File? photo, String? method}) async {
+  static Future<void> addPunch({required String type, required double lat, required double lng, File? photo, String? method, String source = 'app', DateTime? at}) async {
     final id = const Uuid().v4();
     String? photoPath;
     if (photo != null) {
@@ -68,7 +68,8 @@ class Outbox {
       'lng': lng,
       'method': method,
       'photo': photoPath,
-      'at': DateTime.now().toUtc().toIso8601String(),
+      'source': source,
+      'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
     });
   }
 
@@ -107,6 +108,7 @@ class Outbox {
             lng: (it['lng'] as num).toDouble(),
             photo: photo != null && photo.existsSync() ? photo : null,
             method: it['method'],
+            source: (it['source'] as String?) ?? 'app',
             clientId: it['id'], // the server ignores a repeat of the same id
             capturedAt: DateTime.parse(it['at']),
           );

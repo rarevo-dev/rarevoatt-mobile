@@ -1,14 +1,24 @@
+import 'dart:isolate';
+import 'dart:ui';
 import 'package:flutter/widgets.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:native_geofence/native_geofence.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
+import 'day_state.dart';
 import 'notify.dart';
 import 'outbox.dart';
 
-/// Runs in a background isolate when the OS reports a geofence transition.
-/// Tells the server right away (so the admin's live dashboard shows "Reached office · waiting for verification"),
-/// saving it for later if there is no internet, then posts a notification the employee taps to confirm.
+/// Name of the port the open app listens on, so a background arrival can pop up the check-in screen at once.
+const uiPortName = 'rarevoatt_ui';
+
+/// Runs in a background isolate when the OS reports a geofence transition. Everything here works offline:
+/// office, shift and today's status come from phone storage, and server calls are queued when there is no internet.
+///
+/// Enter (not checked in yet): tell the server (admin sees "Reached office"), then pop up the check-in screen.
+/// Exit after the shift has ended while checked in: check out automatically.
+/// Exit earlier while checked in: ask whether they are leaving (could be a break).
 @pragma('vm:entry-point')
 Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,22 +27,75 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   await prefs.reload();
   final now = DateTime.now();
   final today = now.toIso8601String().substring(0, 10);
-  final lat = params.location?.latitude, lng = params.location?.longitude;
+  final st = await DayState.load();
+  double? lat = params.location?.latitude, lng = params.location?.longitude;
+
   if (params.event == GeofenceEvent.enter) {
+    if (st.checkedIn) return; // back from a break or already done: nothing to ask
     final firstToday = prefs.getString('lastArrivalPrompt') != today;
     await prefs.setString('lastArrivalPrompt', today);
     if (firstToday || prefs.getString('lastExit')?.startsWith(today) == true) {
       await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
     }
     await _report('ARRIVED', now, lat, lng);
-    if (!firstToday) return; // notify once per day
-    final t = '${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour < 12 ? 'AM' : 'PM'}';
-    await Notify.show(1, 'Arrived at office at $t', 'Tap to confirm with fingerprint, face or selfie. Your arrival time is saved.', payload: 'checkin');
+    final office = st.office?['name'] ?? 'the office';
+    // Full-screen notification opens the check-in screen. If the app is already on screen it shows the popup
+    // directly (and removes the notification).
+    await Notify.popup(1, 'You reached $office at ${DayState.fmt(now.hour * 60 + now.minute)}', 'Check in now with fingerprint, face or selfie. Your arrival time is saved.', payload: 'arrived');
+    IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
   } else if (params.event == GeofenceEvent.exit) {
     await prefs.setString('lastExit', now.toIso8601String());
-    await _report('LEFT', now, lat, lng);
-    await Notify.show(2, 'Leaving the office?', 'If you are done for the day, tap to check out. Ignore this if you are on a break.', payload: 'checkout');
+    if (!st.checkedIn) {
+      await _report('LEFT', now, lat, lng);
+      return;
+    }
+    if (st.checkedOut) return;
+    if (st.afterShiftEnd(now)) {
+      // Confirm with a fresh GPS fix so GPS drift while still inside doesn't check anyone out.
+      final fix = await _freshFix();
+      if (fix != null) { lat = fix.latitude; lng = fix.longitude; }
+      final o = st.office;
+      if (o != null && lat != null && lng != null && o['latitude'] != null) {
+        final d = Geolocator.distanceBetween(lat, lng, (o['latitude'] as num).toDouble(), (o['longitude'] as num).toDouble());
+        if (d <= (o['radiusM'] as num).toDouble()) return; // still inside
+      }
+      if (lat == null || lng == null) {
+        await Notify.show(2, 'Leaving the office?', 'Your shift has ended. Tap to check out.', payload: 'checkout');
+        return;
+      }
+      await _autoCheckOut(now, lat, lng);
+    } else {
+      await Notify.show(2, 'Leaving the office?', 'If you are done for the day, tap to check out. Ignore this if you are on a break.', payload: 'checkout');
+    }
   }
+}
+
+Future<Position?> _freshFix() async {
+  try {
+    return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
+  } catch (_) {
+    try { return await Geolocator.getLastKnownPosition(); } catch (_) { return null; }
+  }
+}
+
+Future<void> _autoCheckOut(DateTime at, double lat, double lng) async {
+  final t = DayState.fmt(at.hour * 60 + at.minute);
+  try {
+    if (await Api.token() == null) return;
+    await Outbox.flush();
+    if ((await Outbox.items()).isNotEmpty) throw OfflineException();
+    await Api.punch(type: 'CHECK_OUT', lat: lat, lng: lng, source: 'geofence');
+    await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
+    await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!');
+  } on OfflineException {
+    await Outbox.addPunch(type: 'CHECK_OUT', lat: lat, lng: lng, source: 'geofence', at: at);
+    await Notify.show(4, 'Checked out automatically at $t', 'Saved on your phone. It will be sent when you have internet.');
+  } on ApiException catch (e) {
+    await Notify.show(2, 'Please check out', '${e.message}. Tap to check out.', payload: 'checkout');
+  } catch (e) {
+    debugPrint('Auto check-out failed: $e');
+  }
+  await Reminders.sync();
 }
 
 /// Sends a presence change, or keeps it in the outbox when the server can't be reached.
@@ -46,6 +109,24 @@ Future<void> _report(String stage, DateTime at, double? lat, double? lng) async 
     await Outbox.addPresence(stage, at: at, lat: lat, lng: lng);
   } catch (e) {
     debugPrint('Presence $stage not sent: $e');
+  }
+}
+
+/// Lets the open app receive "arrived" from the background isolate.
+class UiPort {
+  static ReceivePort? _port;
+  static void listen(void Function(String) onMessage) {
+    IsolateNameServer.removePortNameMapping(uiPortName);
+    _port?.close();
+    _port = ReceivePort();
+    IsolateNameServer.registerPortWithName(_port!.sendPort, uiPortName);
+    _port!.listen((m) => onMessage('$m'));
+  }
+
+  static void close() {
+    IsolateNameServer.removePortNameMapping(uiPortName);
+    _port?.close();
+    _port = null;
   }
 }
 
