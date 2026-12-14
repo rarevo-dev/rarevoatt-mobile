@@ -161,9 +161,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     setState(() { busy = true; step = 'Checking your location…'; });
     var verifying = false, submitted = false;
     try {
-      debugPrint('[att] punch $type: locating');
       if (!await locate()) return;
-      debugPrint('[att] located ${distance?.round()} m');
       final radius = (office?['radiusM'] as num?)?.toDouble() ?? 0;
       if (distance != null && distance! > radius) {
         toast(context, 'You are ${distance!.round()} m from ${office?['name']}. Move within $radius m.', error: true);
@@ -176,7 +174,6 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final needVerify = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
       if (needVerify) {
         final canBio = await Verify.biometricAvailable();
-        debugPrint('[att] biometric available: $canBio');
         String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
         if (type == 'CHECK_IN') { verifying = true; _presence('VERIFYING', method: choice); }
         if (choice == null) {
