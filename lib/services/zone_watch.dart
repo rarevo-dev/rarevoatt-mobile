@@ -12,6 +12,11 @@ class ZoneWatch {
   static bool? _inside;
   static DateTime? _lastArrival;
 
+  /// Latest position seen while the app is open, so check-in doesn't wait for a new GPS fix.
+  static Position? last;
+  static DateTime? lastAt;
+  static Position? get fresh => last != null && lastAt != null && DateTime.now().difference(lastAt!).inSeconds < 30 ? last : null;
+
   static void start(void Function() onArrived) {
     _sub?.cancel();
     _inside = null;
@@ -29,6 +34,8 @@ class ZoneWatch {
   }
 
   static Future<void> _onPosition(Position p, void Function() onArrived) async {
+    last = p;
+    lastAt = DateTime.now();
     final st = await DayState.load();
     final o = st.office;
     if (o == null || o['latitude'] == null) return;

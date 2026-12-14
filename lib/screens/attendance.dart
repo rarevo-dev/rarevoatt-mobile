@@ -9,6 +9,7 @@ import '../services/day_state.dart';
 import '../services/outbox.dart';
 import '../services/platform.dart';
 import '../services/verify.dart';
+import '../services/zone_watch.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
 import 'widgets.dart';
@@ -28,6 +29,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   String step = '';
   bool busy = false;
   bool _autoPrompted = false;
+  bool _prompting = false; // one check-in popup at a time
   DateTime? arrivedAt;
   bool offline = false; // showing saved data, server not reachable
   List<String> pendingToday = []; // punches saved offline today, not yet sent
@@ -99,7 +101,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       if (!silent && mounted) toast(context, 'Location permission is required', error: true);
       return false;
     }
-    final position = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 20)));
+    final position = (isWeb ? ZoneWatch.fresh : null) ??
+        await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 20)));
     if (!mounted) return true;
     setState(() {
       pos = position;
@@ -112,6 +115,17 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   /// Opened from an arrival / shift / check-out notification, or the app noticed the employee is at the office.
   /// Check-in first asks "Check in now?", then the fingerprint/face/selfie popup follows.
   Future<void> prompt(String type, {String? reason}) async {
+    if (_prompting) return;
+    _prompting = true;
+    _autoPrompted = true; // this popup replaces the automatic one
+    try {
+      await _prompt(type, reason);
+    } finally {
+      _prompting = false;
+    }
+  }
+
+  Future<void> _prompt(String type, String? reason) async {
     await load();
     if (nextType != type || !mounted || busy) return;
     if (type == 'CHECK_OUT') return punch(); // asks "Check out now?" itself
@@ -147,7 +161,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     setState(() { busy = true; step = 'Checking your location…'; });
     var verifying = false, submitted = false;
     try {
+      debugPrint('[att] punch $type: locating');
       if (!await locate()) return;
+      debugPrint('[att] located ${distance?.round()} m');
       final radius = (office?['radiusM'] as num?)?.toDouble() ?? 0;
       if (distance != null && distance! > radius) {
         toast(context, 'You are ${distance!.round()} m from ${office?['name']}. Move within $radius m.', error: true);
@@ -160,6 +176,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final needVerify = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
       if (needVerify) {
         final canBio = await Verify.biometricAvailable();
+        debugPrint('[att] biometric available: $canBio');
         String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
         if (type == 'CHECK_IN') { verifying = true; _presence('VERIFYING', method: choice); }
         if (choice == null) {
