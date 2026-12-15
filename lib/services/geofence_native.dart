@@ -9,6 +9,7 @@ import 'api.dart';
 import 'day_state.dart';
 import 'notify.dart';
 import 'outbox.dart';
+import 'zone.dart';
 
 /// Name of the port the open app listens on, so a background arrival can pop up the check-in screen at once.
 const uiPortName = 'rarevoatt_ui';
@@ -17,8 +18,9 @@ const uiPortName = 'rarevoatt_ui';
 /// office, shift and today's status come from phone storage, and server calls are queued when there is no internet.
 ///
 /// Enter (not checked in yet): tell the server (admin sees "Reached office"), then pop up the check-in screen.
-/// Exit after the shift has ended while checked in: check out automatically.
-/// Exit earlier while checked in: ask whether they are leaving (could be a break).
+/// After check-in, enter / exit are sent to the server with a fresh GPS fix; it decides from the exact office area:
+/// leaving during the shift = automatic break (or client visit), back = break ends, leaving after the shift = check-out,
+/// back after check-out = extra hours.
 @pragma('vm:entry-point')
 Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,7 +33,10 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   double? lat = params.location?.latitude, lng = params.location?.longitude;
 
   if (params.event == GeofenceEvent.enter) {
-    if (st.checkedIn) return; // back from a break or already done: nothing to ask
+    if (st.checkedIn) {
+      await _zone(now, lat, lng);
+      return;
+    }
     final firstToday = prefs.getString('lastArrivalPrompt') != today;
     await prefs.setString('lastArrivalPrompt', today);
     if (firstToday || prefs.getString('lastExit')?.startsWith(today) == true) {
@@ -49,25 +54,43 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
       await _report('LEFT', now, lat, lng);
       return;
     }
-    if (st.checkedOut) return;
-    if (st.afterShiftEnd(now)) {
-      // Confirm with a fresh GPS fix so GPS drift while still inside doesn't check anyone out.
-      final fix = await _freshFix();
-      if (fix != null) { lat = fix.latitude; lng = fix.longitude; }
-      final o = st.office;
-      if (o != null && lat != null && lng != null && o['latitude'] != null) {
-        final d = Geolocator.distanceBetween(lat, lng, (o['latitude'] as num).toDouble(), (o['longitude'] as num).toDouble());
-        if (d <= (o['radiusM'] as num).toDouble()) return; // still inside
-      }
-      if (lat == null || lng == null) {
-        await Notify.show(2, 'Leaving the office?', 'Your shift has ended. Tap to check out.', payload: 'checkout');
-        return;
-      }
-      await _autoCheckOut(now, lat, lng);
-    } else {
-      await Notify.show(2, 'Leaving the office?', 'If you are done for the day, tap to check out. Ignore this if you are on a break.', payload: 'checkout');
-    }
+    await _zone(now, lat, lng);
   }
+}
+
+/// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
+Future<void> _zone(DateTime at, double? lat, double? lng) async {
+  final fix = await _freshFix(); // OS geofences are coarse: confirm with a fresh GPS fix
+  if (fix != null) { lat = fix.latitude; lng = fix.longitude; }
+  if (lat == null || lng == null) return;
+  final st = await DayState.load();
+  final o = st.office;
+  final t = DayState.fmt(at.hour * 60 + at.minute);
+  final out = hasZone(o) ? outsideBy(o!, lat, lng) : null;
+  try {
+    if (await Api.token() == null) return;
+    await Outbox.flush();
+    if ((await Outbox.items()).isNotEmpty) throw OfflineException();
+    final r = await Api.zone(lat: lat, lng: lng, at: at);
+    final action = r is Map ? r['action'] : null;
+    await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
+    switch (action) {
+      case 'break_start': await Notify.show(2, 'Break started at $t', 'You left the office. Time away counts as a break (or client visit) until you are back.'); break;
+      case 'break_end': await Notify.show(2, 'Welcome back', 'Your break ended at $t.'); break;
+      case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
+      case 'extra_start': await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
+      case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;
+    }
+  } on OfflineException {
+    // Only clear changes are kept for later (GPS drift near the edge is ignored).
+    if (out == null || out <= 15 || out > 30) {
+      await Outbox.addZone(at: at, lat: lat, lng: lng);
+      if (out != null && out > 30 && !st.checkedOut) await Notify.show(2, 'Left the office at $t', 'No internet. Saved on your phone and sent later.');
+    }
+  } catch (e) {
+    debugPrint('Zone report failed: $e');
+  }
+  await Reminders.sync();
 }
 
 Future<Position?> _freshFix() async {
@@ -76,26 +99,6 @@ Future<Position?> _freshFix() async {
   } catch (_) {
     try { return await Geolocator.getLastKnownPosition(); } catch (_) { return null; }
   }
-}
-
-Future<void> _autoCheckOut(DateTime at, double lat, double lng) async {
-  final t = DayState.fmt(at.hour * 60 + at.minute);
-  try {
-    if (await Api.token() == null) return;
-    await Outbox.flush();
-    if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-    await Api.punch(type: 'CHECK_OUT', lat: lat, lng: lng, source: 'geofence');
-    await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
-    await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!');
-  } on OfflineException {
-    await Outbox.addPunch(type: 'CHECK_OUT', lat: lat, lng: lng, source: 'geofence', at: at);
-    await Notify.show(4, 'Checked out automatically at $t', 'Saved on your phone. It will be sent when you have internet.');
-  } on ApiException catch (e) {
-    await Notify.show(2, 'Please check out', '${e.message}. Tap to check out.', payload: 'checkout');
-  } catch (e) {
-    debugPrint('Auto check-out failed: $e');
-  }
-  await Reminders.sync();
 }
 
 /// Sends a presence change, or keeps it in the outbox when the server can't be reached.

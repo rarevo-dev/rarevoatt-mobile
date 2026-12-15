@@ -10,6 +10,8 @@ import '../services/outbox.dart';
 import '../services/platform.dart';
 import '../services/verify.dart';
 import '../services/zone_watch.dart';
+import '../services/zone.dart';
+import 'visits.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
 import 'widgets.dart';
@@ -25,7 +27,7 @@ class AttendanceScreen extends StatefulWidget {
 class AttendanceScreenState extends State<AttendanceScreen> {
   Map? data;
   Position? pos;
-  double? distance;
+  double? distance; // metres outside the office area (0 = inside)
   String step = '';
   bool busy = false;
   bool _autoPrompted = false;
@@ -58,8 +60,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
       // Auto prompt: at the office and not checked in yet -> ask to confirm once per app open.
-      final radius = (office?['radiusM'] as num?)?.toDouble();
-      if (!_autoPrompted && nextType == 'CHECK_IN' && distance != null && radius != null && distance! <= radius && mounted) {
+      if (!_autoPrompted && nextType == 'CHECK_IN' && distance != null && distance! <= 0 && mounted) {
         _autoPrompted = true;
         prompt('CHECK_IN', reason: 'arrived');
       }
@@ -107,7 +108,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     setState(() {
       pos = position;
       final o = office;
-      distance = o?['latitude'] == null ? null : Geolocator.distanceBetween(position.latitude, position.longitude, (o!['latitude'] as num).toDouble(), (o['longitude'] as num).toDouble());
+      distance = hasZone(o) ? outsideBy(o!, position.latitude, position.longitude) : null;
     });
     return true;
   }
@@ -162,9 +163,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     var verifying = false, submitted = false;
     try {
       if (!await locate()) return;
-      final radius = (office?['radiusM'] as num?)?.toDouble() ?? 0;
-      if (distance != null && distance! > radius) {
-        toast(context, 'You are ${distance!.round()} m from ${office?['name']}. Move within $radius m.', error: true);
+      if (distance != null && distance! > 0) {
+        toast(context, 'You are ${distance!.round()} m outside ${office?['name']}. Move inside the office to continue.', error: true);
         return;
       }
       Uint8List? photo;
@@ -272,8 +272,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   @override
   Widget build(BuildContext context) {
     final type = nextType;
-    final radius = (office?['radiusM'] as num?)?.toDouble();
-    final inside = distance != null && radius != null && distance! <= radius;
+    final inside = distance != null && distance! <= 0;
     final events = (rec?['events'] as List?) ?? [];
     final onBreak = events.isNotEmpty && events.last['type'] == 'BREAK_START';
     return Scaffold(
@@ -318,8 +317,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             Text(
               office == null ? 'No office assigned. Contact your admin.'
                   : distance == null ? 'Getting your location…'
-                  : inside ? 'You are at ${office!['name']} (${distance!.round()} m)'
-                  : 'You are ${distance!.round()} m from ${office!['name']}',
+                  : inside ? 'You are inside ${office!['name']}'
+                  : 'You are ${distance!.round()} m outside ${office!['name']}',
               textAlign: TextAlign.center,
               style: TextStyle(color: inside ? C.primary : C.muted),
             ),
@@ -334,6 +333,10 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               const SizedBox(height: 10),
               OutlinedButton.icon(onPressed: busy ? null : () => breakToggle(!onBreak), icon: Icon(onBreak ? Icons.play_arrow : Icons.coffee_outlined, size: 20), label: Text(onBreak ? 'End break' : 'Start break')),
             ],
+            if (type != 'DONE') ...[
+              const SizedBox(height: 6),
+              TextButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisitsScreen())), icon: const Icon(Icons.business_center_outlined, size: 18), label: const Text('Client visit')),
+            ],
             if (arrivedAt != null && type == 'CHECK_IN') Padding(padding: const EdgeInsets.only(top: 8), child: Text('Arrival recorded at ${fmtT(arrivedAt!.toIso8601String())}. This time will be used.', textAlign: TextAlign.center, style: const TextStyle(color: C.primary, fontSize: 13))),
             TextButton.icon(onPressed: () => locate(), icon: const Icon(Icons.my_location, size: 16), label: const Text('Refresh location')),
           ])),
@@ -343,19 +346,37 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             KV('Check-in', fmtT(rec?['checkIn'])),
             KV('Check-out', fmtT(rec?['checkOut'])),
             KV('Late by', (rec?['lateMinutes'] ?? 0) > 0 ? '${rec!['lateMinutes']} min' : '–'),
+            if ((rec?['breakMinutes'] ?? 0) > 0) KV('Break', '${rec!['breakMinutes']} min'),
+            if ((rec?['visitMinutes'] ?? 0) > 0) KV('Client visit', '${rec!['visitMinutes']} min'),
+            if ((rec?['extraMinutes'] ?? 0) > 0) KV('Extra hours', '${rec!['extraMinutes']} min'),
             KV('Shift', data?['shift'] == null ? '–' : '${data!['shift']['startTime']} – ${data!['shift']['endTime']}'),
           ])),
           if (events.isNotEmpty) ...[
             const SectionTitle('Activity'),
             Box(padding: EdgeInsets.zero, child: Column(children: [
               for (final e in events.reversed)
-                ListTile(dense: true, leading: const Icon(Icons.circle, size: 8, color: C.primary), title: Text((e['type'] as String).replaceAll('_', ' ').toLowerCase()), trailing: Text(fmtT(e['at']))),
+                ListTile(dense: true, leading: const Icon(Icons.circle, size: 8, color: C.primary), title: Text(_eventLabel(e)), trailing: Text(fmtT(e['at']))),
             ])),
           ],
           const SizedBox(height: 10),
+          const Text('Leaving the office during your shift starts a break automatically (or client visit time if you asked for one). Leaving after your shift checks you out. Coming back after check-out counts as extra hours.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
+          const SizedBox(height: 6),
           const Text('Arrival is detected automatically when you reach the office. Your arrival time is saved and you confirm with fingerprint, face or a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
       ),
     );
   }
+}
+
+String _eventLabel(Map e) {
+  final auto = e['source'] == 'geofence';
+  switch (e['type']) {
+    case 'CHECK_IN': return 'Checked in';
+    case 'CHECK_OUT': return auto ? 'Checked out (left office)' : 'Checked out';
+    case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (break)' : 'Break started';
+    case 'BREAK_END': return auto ? 'Back in office' : 'Break ended';
+    case 'EXTRA_IN': return 'Extra hours started';
+    case 'EXTRA_OUT': return 'Extra hours ended';
+  }
+  return (e['type'] as String).replaceAll('_', ' ').toLowerCase();
 }

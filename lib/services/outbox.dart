@@ -76,6 +76,15 @@ class Outbox {
         'at': at.toUtc().toIso8601String(),
       });
 
+  /// Saves a location report after check-in (left / back at the office) for later.
+  static Future<void> addZone({required DateTime at, required double lat, required double lng}) => _add({
+        'id': const Uuid().v4(),
+        'kind': 'zone',
+        'lat': lat,
+        'lng': lng,
+        'at': at.toUtc().toIso8601String(),
+      });
+
   /// Punch types waiting to be sent for today (local date), e.g. ['CHECK_IN'].
   static Future<List<String>> pendingPunchesToday() async {
     final today = DateTime.now().toIso8601String().substring(0, 10);
@@ -105,6 +114,8 @@ class Outbox {
             clientId: it['id'], // the server ignores a repeat of the same id
             capturedAt: DateTime.parse(it['at']),
           );
+        } else if (it['kind'] == 'zone') {
+          await Api.zone(lat: (it['lat'] as num).toDouble(), lng: (it['lng'] as num).toDouble(), at: DateTime.parse(it['at']), offline: true, clientId: it['id']);
         } else {
           await Api.presence(it['stage'], at: DateTime.parse(it['at']), lat: (it['lat'] as num?)?.toDouble(), lng: (it['lng'] as num?)?.toDouble(), offline: true);
         }

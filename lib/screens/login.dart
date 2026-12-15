@@ -31,7 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => r['mustChangePassword'] == true ? const ChangePasswordScreen(forced: true) : const Shell()), (_) => false);
     } on ApiException catch (e) {
-      if (e.code == 'DEVICE_LOCKED' && mounted) {
+      if ((e.code == 'DEVICE_LOCKED' || e.code == 'APPROVAL_REQUIRED') && mounted) {
         setState(() => error = null);
         await Navigator.push(context, MaterialPageRoute(builder: (_) => DeviceLockedScreen(employeeCode: id.text.trim(), password: pw.text, info: e.body, message: e.message)));
       } else {
@@ -84,7 +84,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(error!, style: const TextStyle(color: C.danger))),
                   FilledButton(onPressed: busy ? null : login, child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Login')),
                   const SizedBox(height: 12),
-                  const Text('Your ID works on one device at a time. Your device and location are recorded when you log in or out.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
+                  const Text('Your ID works on one device at a time (app or web app). After you log out, your admin must approve your next login. Your device and location are recorded when you log in or out.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
                 ]),
               ),
             ),
@@ -140,8 +140,10 @@ class _DeviceLockedScreenState extends State<DeviceLockedScreen> {
   @override
   Widget build(BuildContext context) {
     final other = widget.info['activeDevice'] as Map?;
+    final approval = widget.info['code'] == 'APPROVAL_REQUIRED';
+    final rejected = widget.info['lastRejected'] as Map?;
     return Scaffold(
-      appBar: AppBar(title: const Text('Logged in on another device')),
+      appBar: AppBar(title: Text(approval ? 'Admin approval needed' : 'Logged in on another device')),
       body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: ListView(padding: const EdgeInsets.all(20), children: [
         const Icon(Icons.phonelink_lock, size: 56, color: C.warning),
         const SizedBox(height: 12),
@@ -154,13 +156,19 @@ class _DeviceLockedScreenState extends State<DeviceLockedScreen> {
             Text('${other['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
           ])),
         ]))),
-        const SectionTitle('Option 1: log out on that device'),
-        const Text('Open RarevoAtt on your other device, go to Profile and tap Log out. Then log in here.', style: TextStyle(color: C.muted)),
-        const SectionTitle('Option 2: ask your admin'),
+        if (!approval) ...[
+          const SectionTitle('Option 1: log out on that device'),
+          const Text('Open RarevoAtt on your other device, go to Profile and tap Log out. Your admin then approves the login here.', style: TextStyle(color: C.muted)),
+        ],
+        SectionTitle(approval ? 'Ask your admin' : 'Option 2: ask your admin'),
+        if (rejected != null && !sent) Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text('Your last request was rejected${rejected['note'] != null ? ': ${rejected['note']}' : '.'}', style: const TextStyle(color: C.danger)),
+        ),
         if (sent) Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: C.light, borderRadius: r6),
-          child: const Text('Request sent. Your admin will log out your other device. Then come back and log in here.', style: TextStyle(color: C.primary)),
+          child: Text(approval ? 'Request sent. When your admin approves it, come back and log in here.' : 'Request sent. Your admin will log out your other device. Then come back and log in here.', style: const TextStyle(color: C.primary)),
         ),
         const SizedBox(height: 10),
         TextField(controller: note, maxLines: 3, maxLength: 500, decoration: const InputDecoration(labelText: 'Note for your admin', hintText: 'e.g. My old phone is broken, I am using this phone now')),

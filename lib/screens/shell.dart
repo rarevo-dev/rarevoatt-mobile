@@ -64,6 +64,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _visible = s == AppLifecycleState.resumed;
     if (s == AppLifecycleState.resumed) {
       Outbox.flush();
+      if (isWeb) ZoneWatch.resume();
       homeKey.currentState?.load();
       attKey.currentState?.load();
     }

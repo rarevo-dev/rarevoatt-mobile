@@ -2,15 +2,20 @@ import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 import 'api.dart';
 import 'day_state.dart';
-import 'notify.dart';
 import 'outbox.dart';
+import 'zone.dart';
 
-/// Web app: while the app is open, watches the location and does what the phone's background geofence does:
-/// reaching the office -> tell the server and show the check-in popup; leaving after the shift -> check out.
+/// Web app: while the app is open, watches the location and does what the phone's background geofence does.
+/// Before check-in: reaching the office -> tell the server and show the check-in popup.
+/// After check-in: leaving / coming back is sent to the server, which starts or ends an automatic break,
+/// checks out after the shift, or counts extra hours. A report is also sent every 5 minutes so the server
+/// knows the app is open (it alerts the admin when reports stop).
 class ZoneWatch {
   static StreamSubscription<Position>? _sub;
+  static Timer? _beat;
   static bool? _inside;
-  static DateTime? _lastArrival;
+  static DateTime? _lastArrival, _lastReport;
+  static void Function()? _onArrived;
 
   /// Latest position seen while the app is open, so check-in doesn't wait for a new GPS fix.
   static Position? last;
@@ -19,57 +24,79 @@ class ZoneWatch {
 
   static void start(void Function() onArrived) {
     _sub?.cancel();
+    _beat?.cancel();
     _inside = null;
-    // Check the current position right away, then follow movement.
+    _onArrived = onArrived;
+    _now();
+    _sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10))
+        .listen(_onPosition, onError: (_) {});
+    // The stream is quiet when the phone does not move: read the position every 5 minutes anyway.
+    _beat = Timer.periodic(const Duration(minutes: 5), (_) => _now());
+  }
+
+  /// Called when the app comes back to the screen: check right away (the phone may have left while it was closed).
+  static void resume() {
+    if (_sub != null) _now(force: true);
+  }
+
+  static void _now({bool force = false}) {
+    if (force) _lastReport = null;
     Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)))
-        .then((p) => _onPosition(p, onArrived), onError: (_) {});
-    _sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 15))
-        .listen((p) => _onPosition(p, onArrived), onError: (_) {});
+        .then(_onPosition, onError: (_) {});
   }
 
   static void stop() {
     _sub?.cancel();
+    _beat?.cancel();
     _sub = null;
+    _beat = null;
     _inside = null;
   }
 
-  static Future<void> _onPosition(Position p, void Function() onArrived) async {
+  static Future<void> _onPosition(Position p) async {
     last = p;
     lastAt = DateTime.now();
     final st = await DayState.load();
     final o = st.office;
-    if (o == null || o['latitude'] == null) return;
-    final d = Geolocator.distanceBetween(p.latitude, p.longitude, (o['latitude'] as num).toDouble(), (o['longitude'] as num).toDouble());
-    final r = (o['radiusM'] as num).toDouble();
-    final inside = d <= r;
+    if (!hasZone(o)) return;
+    final out = outsideBy(o!, p.latitude, p.longitude);
+    // GPS drifts at the edge: inside within 15 m, left beyond 30 m, in between keep the last state.
+    final inside = out <= 15 ? true : out > 30 ? false : _inside;
     final was = _inside;
     _inside = inside;
-    if (inside && was != true && !st.checkedIn) {
-      // Once per 10 minutes at most (GPS can bounce at the edge).
-      if (_lastArrival != null && DateTime.now().difference(_lastArrival!).inMinutes < 10) return;
-      _lastArrival = DateTime.now();
-      try {
-        await Api.presence('ARRIVED', lat: p.latitude, lng: p.longitude);
-      } on OfflineException {
-        await Outbox.addPresence('ARRIVED', at: DateTime.now(), lat: p.latitude, lng: p.longitude);
-      } catch (_) {}
-      onArrived();
-    } else if (!inside && was == true && d > r + 30) {
-      if (!st.checkedIn) {
-        Api.presence('LEFT', lat: p.latitude, lng: p.longitude).catchError((_) => null);
-      } else if (!st.checkedOut && st.afterShiftEnd(DateTime.now())) {
-        final now = DateTime.now();
+
+    if (!st.checkedIn) {
+      if (inside == true && was != true) {
+        if (_lastArrival != null && DateTime.now().difference(_lastArrival!).inMinutes < 10) return;
+        _lastArrival = DateTime.now();
         try {
-          await Api.punch(type: 'CHECK_OUT', lat: p.latitude, lng: p.longitude, source: 'geofence');
-          await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
+          await Api.presence('ARRIVED', lat: p.latitude, lng: p.longitude);
         } on OfflineException {
-          await Outbox.addPunch(type: 'CHECK_OUT', lat: p.latitude, lng: p.longitude, source: 'geofence', at: now);
-        } catch (_) {
-          return;
-        }
-        await Notify.show(4, 'Checked out automatically at ${DayState.fmt(now.hour * 60 + now.minute)}', 'You left the office after your shift.');
-        Outbox.synced.value++;
+          await Outbox.addPresence('ARRIVED', at: DateTime.now(), lat: p.latitude, lng: p.longitude);
+        } catch (_) {}
+        _onArrived?.call();
+      } else if (inside == false && was == true) {
+        Api.presence('LEFT', lat: p.latitude, lng: p.longitude).catchError((_) => null);
       }
+      return;
     }
+
+    // Checked in (or checked out, for extra hours): report on every change, otherwise every 5 minutes.
+    final changed = inside != null && was != null && inside != was;
+    final due = _lastReport == null || DateTime.now().difference(_lastReport!).inMinutes >= 5;
+    if (!changed && !due) return;
+    _lastReport = DateTime.now();
+    final now = DateTime.now();
+    try {
+      await Outbox.flush();
+      final r = await Api.zone(lat: p.latitude, lng: p.longitude);
+      final action = r is Map ? r['action'] : null;
+      if (action != null && action != 'none' && action != 'presence') {
+        await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
+        Outbox.synced.value++; // screens reload
+      }
+    } on OfflineException {
+      if (changed) await Outbox.addZone(at: now, lat: p.latitude, lng: p.longitude);
+    } catch (_) {}
   }
 }

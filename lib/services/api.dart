@@ -87,6 +87,9 @@ class Api {
   static Future<dynamic> post(String path, [Object? body]) async =>
       _handle(await _net(() async => http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20))));
 
+  static Future<dynamic> delete(String path) async =>
+      _handle(await _net(() async => http.delete(_u(path), headers: await _headers()).timeout(const Duration(seconds: 20))));
+
   /// GET that remembers the last good answer, so screens still show data without internet.
   /// Returns (data, fromCache).
   static Future<(dynamic, bool)> getCached(String path) async {
@@ -142,6 +145,17 @@ class Api {
         if (photo != null) req.files.add(http.MultipartFile.fromBytes('photo', photo, filename: 'selfie.jpg', contentType: MediaType('image', 'jpeg')));
         final res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60)));
         return _handle(res);
+      });
+
+  /// After check-in: where the phone is. The server turns leaving / coming back into breaks, check-out and extra hours.
+  /// Returns e.g. {action: break_start | break_end | checked_out | extra_start | extra_end | none}.
+  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId}) => post('/me/attendance/zone', {
+        'latitude': lat,
+        'longitude': lng,
+        'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
+        'deviceNow': DateTime.now().toUtc().toIso8601String(),
+        'clientId': clientId ?? const Uuid().v4(),
+        if (offline) 'offline': true,
       });
 
   /// Tells the server where the employee is before check-in: ARRIVED, VERIFYING, CANCELLED or LEFT.
