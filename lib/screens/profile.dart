@@ -103,9 +103,13 @@ class LeaveScreen extends StatefulWidget {
   State<LeaveScreen> createState() => _LeaveScreenState();
 }
 
+/// What an employee can ask for: leave from the pool, extra leave beyond the balance, or work from home.
+const _kinds = {'LEAVE': 'Leave', 'EXTRA': 'Extra leave', 'WFH': 'Work from home'};
+
 class _LeaveScreenState extends State<LeaveScreen> {
   List reqs = [], types = [];
   Map? summary;
+  bool showMonths = false, showHolidays = false;
   final f = DateFormat('yyyy-MM-dd');
 
   @override
@@ -123,10 +127,15 @@ class _LeaveScreenState extends State<LeaveScreen> {
     }
   }
 
-  Map? _typeSummary(String? id) => (summary?['types'] as List?)?.cast<Map>().where((t) => t['id'] == id).firstOrNull;
+  String _n(dynamic v) {
+    final d = (v as num?)?.toDouble() ?? 0;
+    return d == d.roundToDouble() ? d.toInt().toString() : d.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '');
+  }
 
-  Future<void> request() async {
-    String? type = types.isNotEmpty ? types.first['id'] : null;
+  Future<void> request([String kind = 'LEAVE']) async {
+    final sick = types.cast<Map>().where((t) => (t['name'] as String).toLowerCase().contains('sick')).firstOrNull;
+    final first = types.cast<Map?>().firstOrNull?['id'] as String?;
+    String? type = kind == 'EXTRA' ? (sick?['id'] ?? first) : first;
     var dates = <DateTime>{};
     final reason = TextEditingController();
     final ok = await showModalBottomSheet<bool>(
@@ -134,16 +143,29 @@ class _LeaveScreenState extends State<LeaveScreen> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
-        final ts = _typeSummary(type);
+        final s = summary;
         final sorted = dates.toList()..sort();
+        final needReason = kind != 'LEAVE';
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Request leave', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<String>(value: type, decoration: const InputDecoration(labelText: 'Leave type'), items: [for (final t in types) DropdownMenuItem(value: t['id'] as String, child: Text(t['name']))], onChanged: (v) => set(() => type = v)),
-            if (ts != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Left this month: ${ts['remainingThisMonth']}  ·  left this year: ${ts['remainingYear']}', style: const TextStyle(color: C.primary, fontSize: 13))),
-            const SizedBox(height: 10),
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('New request', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
+            Wrap(spacing: 6, children: [
+              for (final k in _kinds.keys) ChoiceChip(label: Text(_kinds[k]!), selected: kind == k, onSelected: (_) => set(() { kind = k; if (k == 'EXTRA' && sick != null) type = sick['id']; }), selectedColor: C.light, shape: const RoundedRectangleBorder(borderRadius: r6)),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              kind == 'LEAVE' ? 'Paid from your leave balance. Days beyond what is left that month are loss of pay.'
+                  : kind == 'EXTRA' ? 'More leave than your balance allows (for example when you are sick). Your admin decides if it is paid or loss of pay.'
+                  : 'Work from home on these days. Your admin approves or rejects it.',
+              style: const TextStyle(color: C.muted, fontSize: 13)),
+            if (s != null && kind != 'WFH') Padding(padding: const EdgeInsets.only(top: 6), child: Text('Left this month: ${_n(s['remainingThisMonth'])}  ·  left this year: ${_n(s['remainingYear'])}', style: const TextStyle(color: C.primary, fontSize: 13, fontWeight: FontWeight.w600))),
+            const SizedBox(height: 12),
+            if (kind != 'WFH' && types.isNotEmpty) ...[
+              DropdownButtonFormField<String>(value: type, decoration: const InputDecoration(labelText: 'Kind of leave'), items: [for (final t in types) DropdownMenuItem(value: t['id'] as String, child: Text(t['name']))], onChanged: (v) => set(() => type = v)),
+              const SizedBox(height: 10),
+            ],
             OutlinedButton.icon(
               icon: const Icon(Icons.edit_calendar_outlined, size: 18),
               onPressed: () async {
@@ -157,39 +179,45 @@ class _LeaveScreenState extends State<LeaveScreen> {
               child: Wrap(spacing: 4, runSpacing: 4, children: [for (final d in sorted) Chip(label: Text(DateFormat('d MMM').format(d)), visualDensity: VisualDensity.compact, onDeleted: () => set(() => dates.remove(d)))]),
             ),
             const SizedBox(height: 10),
-            TextField(controller: reason, maxLines: 2, decoration: const InputDecoration(labelText: 'Reason')),
+            TextField(controller: reason, maxLines: 3, onChanged: (_) => set(() {}), decoration: InputDecoration(labelText: needReason ? 'Reason (required)' : 'Reason', hintText: kind == 'EXTRA' ? 'e.g. Fever, doctor advised rest' : kind == 'WFH' ? 'Why you need to work from home' : null)),
             const SizedBox(height: 14),
-            FilledButton(onPressed: type == null || dates.isEmpty ? null : () => Navigator.pop(ctx, true), child: const Text('Continue')),
-          ]),
+            FilledButton(
+              onPressed: dates.isEmpty || (needReason && reason.text.trim().length < 3) || (kind != 'WFH' && types.isNotEmpty && type == null) ? null : () => Navigator.pop(ctx, true),
+              child: Text(kind == 'LEAVE' ? 'Continue' : 'Send request')),
+          ])),
         );
       }),
     );
-    if (ok != true || type == null || dates.isEmpty) return;
+    if (ok != true || dates.isEmpty) return;
     final list = (dates.toList()..sort()).map(f.format).toList();
     try {
-      // How many days are paid and how many loss of pay, with this month's balance.
-      final p = await Api.post('/leave/preview', {'leaveTypeId': type, 'dates': list});
+      if (kind == 'LEAVE') {
+        // How many days are paid and how many loss of pay, with this month's balance.
+        final p = await Api.post('/leave/preview', {'kind': 'LEAVE', 'dates': list});
+        if (!mounted) return;
+        final lop = (p['lop'] as num).toInt(), paid = (p['paid'] as num).toInt(), skipped = (p['skipped'] as num?)?.toInt() ?? 0;
+        if (paid + lop == 0) return toast(context, 'These days are holidays or weekly offs', error: true);
+        final go = await showDialog<String>(context: context, builder: (c) => AlertDialog(
+              shape: const RoundedRectangleBorder(borderRadius: r6),
+              title: Text(lop == 0 ? 'Send leave request?' : paid == 0 ? 'No leave left' : 'Some days are loss of pay'),
+              content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('$paid paid leave day${paid == 1 ? '' : 's'}'),
+                if (lop > 0) Text('$lop loss of pay day${lop == 1 ? '' : 's'}: ${(p['lopDates'] as List).map((d) => DateFormat('d MMM').format(DateTime.parse(d))).join(', ')}', style: const TextStyle(color: C.danger)),
+                if (skipped > 0) Text('$skipped holiday / weekly off day${skipped == 1 ? '' : 's'} not counted', style: const TextStyle(color: C.muted, fontSize: 13)),
+                if (lop > 0) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Your leave for that month is used up. Send it as loss of pay, or ask for extra leave with a reason (for example sick leave) and your admin decides.', style: TextStyle(fontSize: 13))),
+              ]),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+                if (lop > 0) TextButton(onPressed: () => Navigator.pop(c, 'extra'), child: const Text('Ask for extra leave')),
+                FilledButton(onPressed: () => Navigator.pop(c, 'send'), child: Text(lop > 0 ? 'Send with loss of pay' : 'Send request')),
+              ],
+            ));
+        if (go == 'extra') { await request('EXTRA'); return; }
+        if (go != 'send') return;
+      }
+      await Api.post('/leave/requests', {'kind': kind, if (kind != 'WFH' && type != null) 'leaveTypeId': type, 'dates': list, 'reason': reason.text.trim(), 'acceptLop': true});
       if (!mounted) return;
-      final lop = (p['lop'] as num).toInt(), paid = (p['paid'] as num).toInt(), skipped = (p['skipped'] as num?)?.toInt() ?? 0;
-      if (paid + lop == 0) return toast(context, 'These days are holidays or weekly offs', error: true);
-      final go = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
-            shape: const RoundedRectangleBorder(borderRadius: r6),
-            title: Text(lop == 0 ? 'Send leave request?' : paid == 0 ? 'No leave left' : 'Some days are loss of pay'),
-            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('$paid paid leave day${paid == 1 ? '' : 's'}'),
-              if (lop > 0) Text('$lop loss of pay day${lop == 1 ? '' : 's'}: ${(p['lopDates'] as List).map((d) => DateFormat('d MMM').format(DateTime.parse(d))).join(', ')}', style: const TextStyle(color: C.danger)),
-              if (skipped > 0) Text('$skipped holiday / weekly off day${skipped == 1 ? '' : 's'} not counted', style: const TextStyle(color: C.muted, fontSize: 13)),
-              if (lop > 0) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Your leave for that month is used up. You can still send the request as loss of pay.', style: TextStyle(fontSize: 13))),
-            ]),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(lop > 0 ? 'Send with loss of pay' : 'Send request')),
-            ],
-          ));
-      if (go != true) return;
-      await Api.post('/leave/requests', {'leaveTypeId': type, 'dates': list, 'reason': reason.text, 'acceptLop': true});
-      if (!mounted) return;
-      toast(context, 'Leave requested');
+      toast(context, '${_kinds[kind]} requested');
       load();
     } catch (e) {
       if (mounted) toast(context, e.toString(), error: true);
@@ -214,46 +242,70 @@ class _LeaveScreenState extends State<LeaveScreen> {
 
   Widget _stat(String l, dynamic v, {Color? color}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(l, style: const TextStyle(color: C.muted, fontSize: 12)),
-        Text('$v', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: color)),
+        Text(v is num ? _n(v) : '$v', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: color)),
       ]));
 
   @override
   Widget build(BuildContext context) {
     final s = summary;
     final df = DateFormat('d MMM');
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final p = s?['policy'] as Map?;
     return Scaffold(
       appBar: AppBar(title: const Text('Leave')),
-      floatingActionButton: FloatingActionButton.extended(backgroundColor: C.primary, foregroundColor: Colors.white, shape: const RoundedRectangleBorder(borderRadius: r6), onPressed: request, icon: const Icon(Icons.add), label: const Text('Request leave')),
+      floatingActionButton: FloatingActionButton.extended(backgroundColor: C.primary, foregroundColor: Colors.white, shape: const RoundedRectangleBorder(borderRadius: r6), onPressed: request, icon: const Icon(Icons.add), label: const Text('New request')),
       body: RefreshIndicator(
         onRefresh: load,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
           if (s != null) Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Leave ${s['year']}', style: const TextStyle(fontWeight: FontWeight.w600)),
             const Divider(height: 20),
-            Row(children: [_stat('Yearly', s['totalYearly']), _stat('Used', s['totalUsed']), _stat('Loss of pay', s['totalLop'], color: (s['totalLop'] as num) > 0 ? C.danger : null)]),
+            Row(children: [_stat('Left this month', s['remainingThisMonth'], color: C.primary), _stat('Left this year', s['remainingYear'], color: C.primary)]),
+            const SizedBox(height: 12),
+            Row(children: [_stat('Yearly total', s['entitled'] ?? s['totalYearly']), _stat('Used', s['used'] ?? s['totalUsed']), _stat('Loss of pay', s['totalLop'], color: (s['totalLop'] as num) > 0 ? C.danger : null)]),
+            if (((s['extraPaid'] ?? 0) as num) > 0 || ((s['wfhDays'] ?? 0) as num) > 0) ...[
+              const SizedBox(height: 12),
+              Row(children: [_stat('Extra leave (paid)', s['extraPaid'] ?? 0), _stat('Work from home', s['wfhDays'] ?? 0), const Expanded(child: SizedBox())]),
+            ],
             const SizedBox(height: 10),
-            for (final t in (s['types'] as List)) Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(children: [
-                Expanded(child: Text(t['name'], style: const TextStyle(fontWeight: FontWeight.w500))),
-                Text('${t['remainingThisMonth']} left this month  ·  ${t['remainingYear']} this year', style: const TextStyle(color: C.muted, fontSize: 13)),
-              ]),
+            if (p != null) Text('${_n(p['yearly'])} days a year: ${_n(p['monthlyAccrual'])} added every month${p['monthlyLimit'] != null ? ', up to ${_n(p['monthlyLimit'])} usable in a month' : ''}${p['carryForward'] == true ? '. Unused days move to the next month' : '. Unused days lapse at month end'}.${(s['absentDays'] as num) > 0 ? ' Absent days: ${s['absentDays']} (${s['absentLop']} loss of pay).' : ''}', style: const TextStyle(color: C.muted, fontSize: 12)),
+            if (s['months'] != null) TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: () => setState(() => showMonths = !showMonths), child: Text(showMonths ? 'Hide months' : 'Month by month')),
+            if (showMonths && s['months'] != null) Table(
+              columnWidths: const {0: FlexColumnWidth(1.2)},
+              children: [
+                TableRow(children: [for (final h in const ['Month', 'Added', 'Usable', 'Used', 'Left']) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(h, style: const TextStyle(color: C.muted, fontSize: 12)))]),
+                for (final m in (s['months'] as List)) TableRow(
+                  decoration: m['month'] == s['currentMonth'] ? const BoxDecoration(color: C.light) : null,
+                  children: [for (final v in [months[(m['month'] as int) - 1], _n(m['accrued']), _n(m['usable']), _n(m['used']), _n(m['remaining'])]) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(v, style: const TextStyle(fontSize: 13)))]),
+              ],
             ),
-            const SizedBox(height: 8),
-            Text('${s['holidays']} holidays this year. Leave builds up every month${(s['types'] as List).any((t) => t['carryForward'] == true) ? ' and unused days move to the next month' : ''}.${(s['absentDays'] as num) > 0 ? ' Absent days: ${s['absentDays']} (${s['absentLop']} loss of pay).' : ''}', style: const TextStyle(color: C.muted, fontSize: 12)),
           ])),
+          if (s != null) Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              InkWell(onTap: () => setState(() => showHolidays = !showHolidays), child: Row(children: [
+                const Icon(Icons.celebration_outlined, size: 18, color: C.holiday), const SizedBox(width: 8),
+                Expanded(child: Text('${s['holidays']} holiday${s['holidays'] == 1 ? '' : 's'} in ${s['year']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                Icon(showHolidays ? Icons.expand_less : Icons.expand_more, color: C.muted),
+              ])),
+              if (showHolidays) for (final h in ((s['holidayList'] as List?) ?? const [])) Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [SizedBox(width: 70, child: Text(df.format(DateTime.parse(h['date'])), style: const TextStyle(color: C.muted))), Expanded(child: Text(h['name']))])),
+            ])),
+          ),
           const SectionTitle('Requests'),
-          if (reqs.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('No leave requests', style: TextStyle(color: C.muted)))),
+          if (reqs.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('No requests', style: TextStyle(color: C.muted)))),
           for (final r in reqs) Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text(r['leaveType']['name'], style: const TextStyle(fontWeight: FontWeight.w600))),
+                Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name']].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
                 StatusBadge(r['status'] == 'PENDING' ? 'LATE' : r['status'] == 'APPROVED' ? 'PRESENT' : 'ABSENT', label: statusLabel(r['status'])),
               ]),
               const SizedBox(height: 4),
               Text(_days(r).map((d) => df.format(DateTime.parse(d))).join(', '), style: const TextStyle(color: C.muted)),
-              if ((r['lopDays'] ?? 0) > 0) Text('${r['paidDays']} paid · ${r['lopDays']} loss of pay', style: const TextStyle(color: C.danger, fontSize: 13)),
+              if (r['reason'] != null && (r['reason'] as String).isNotEmpty) Text('"${r['reason']}"', style: const TextStyle(fontSize: 13)),
+              if (r['kind'] == 'EXTRA' && r['status'] == 'APPROVED') Text(r['extraPaid'] == true ? 'Approved as paid leave' : 'Approved as loss of pay', style: TextStyle(color: r['extraPaid'] == true ? C.primary : C.danger, fontSize: 13)),
+              if (r['kind'] != 'EXTRA' && (r['lopDays'] ?? 0) > 0) Text('${r['paidDays']} paid · ${r['lopDays']} loss of pay', style: const TextStyle(color: C.danger, fontSize: 13)),
+              if (r['adminNote'] != null) Text('Admin: ${r['adminNote']}', style: const TextStyle(color: C.muted, fontSize: 13)),
               if (r['status'] == 'PENDING') Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => cancel(r), child: const Text('Cancel request'))),
             ])),
           ),

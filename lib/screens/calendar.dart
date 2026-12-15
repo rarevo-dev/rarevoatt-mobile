@@ -33,7 +33,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Map? _rec(String k) => (data?['records'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
   Map? _hol(String k) => (data?['holidays'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
   Map? _leave(String k) => (data?['leaves'] as List?)?.cast<Map>().where((l) => (l['fromDate'] as String).substring(0, 10).compareTo(k) <= 0 && (l['toDate'] as String).substring(0, 10).compareTo(k) >= 0).firstOrNull;
-  String? _status(String k) => _rec(k)?['status'] ?? (_hol(k) != null ? 'HOLIDAY' : _leave(k) != null ? 'LEAVE' : null);
+  String? _status(String k) => _rec(k)?['status'] ?? (_hol(k) != null ? 'HOLIDAY' : _leave(k) != null ? (_leave(k)!['kind'] == 'WFH' ? 'WFH' : 'LEAVE') : null);
 
   void shift(int n) {
     setState(() { month = DateTime(month.year, month.month + n); data = null; });
@@ -91,7 +91,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(spacing: 6, runSpacing: 6, children: [for (final s in ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'HOLIDAY']) StatusBadge(s)]),
+            Wrap(spacing: 6, runSpacing: 6, children: [for (final s in ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'WFH', 'HOLIDAY']) StatusBadge(s)]),
           ])),
           SectionTitle(DateFormat('EEEE, d MMMM').format(sel)),
           Box(child: st == null
@@ -106,7 +106,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   KV('Late by', (r?['lateMinutes'] ?? 0) > 0 ? '${r!['lateMinutes']} min' : '–'),
                   KV('Verification', r?['verifyStatus'] == null ? '–' : statusLabel(r!['verifyStatus'])),
                   if (_hol(sk) != null) KV('Holiday', _hol(sk)!['name']),
-                  if (_leave(sk) != null) KV('Leave', _leave(sk)!['leaveType']['name']),
+                  if (_leave(sk) != null) KV(_leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
                 ])),
         ]),
       ),

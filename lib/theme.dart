@@ -13,6 +13,7 @@ class C {
   static const danger = Color(0xFFDC5555);
   static const leave = Color(0xFF3B5FA8);
   static const holiday = Color(0xFF6A4BAA);
+  static const wfh = Color(0xFF1F6E8C);
 }
 
 const r6 = BorderRadius.all(Radius.circular(6));
@@ -22,11 +23,12 @@ Color statusColor(String? s) => switch (s) {
       'LATE' || 'HALF_DAY' => C.warning,
       'ABSENT' => C.danger,
       'LEAVE' => C.leave,
+      'WFH' => C.wfh,
       'HOLIDAY' => C.holiday,
       _ => C.muted,
     };
 
-String statusLabel(String? s) => s == null ? 'Not checked in' : (s[0] + s.substring(1).toLowerCase()).replaceAll('_', ' ');
+String statusLabel(String? s) => s == null ? 'Not checked in' : s == 'WFH' ? 'Work from home' : (s[0] + s.substring(1).toLowerCase()).replaceAll('_', ' ');
 
 ThemeData buildTheme() {
   final base = ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: C.primary, primary: C.primary, surface: Colors.white));
