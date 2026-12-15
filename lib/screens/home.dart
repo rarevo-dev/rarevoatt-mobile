@@ -18,7 +18,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class HomeScreenState extends State<HomeScreen> {
-  Map? me, today;
+  Map? me, today, wfh;
   List history = [];
   int unread = 0;
   String? error;
@@ -39,11 +39,12 @@ class HomeScreenState extends State<HomeScreen> {
   Future<void> load() async {
     try {
       final r = await Future.wait([Api.getCached('/auth/me'), Api.getCached('/me/attendance/today'), Api.getCached('/me/attendance/history')]);
+      final ls = await Api.getCached('/leave/summary').catchError((_) => (null, true));
       final offline = r.any((x) => x.$2);
       var t = r[1].$1;
       if (offline && t['record'] != null && !(t['record']['date'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10))) t = {...t, 'record': null};
       if (!mounted) return;
-      setState(() { me = r[0].$1; today = t; history = r[2].$1; error = offline ? 'No internet. Showing your last saved data.' : null; });
+      setState(() { me = r[0].$1; today = t; history = r[2].$1; wfh = ls.$1?['wfh']; error = offline ? 'No internet. Showing your last saved data.' : null; });
       if (!offline) {
         final n = await Api.get('/notifications/unread-count');
         if (mounted) setState(() => unread = n['count']);
@@ -59,7 +60,8 @@ class HomeScreenState extends State<HomeScreen> {
     final hour = DateTime.now().hour;
     final greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
     final status = rec == null ? null : (rec['checkIn'] != null && rec['checkOut'] == null ? 'WORKING' : rec['status']);
-    final worked = rec?['checkIn'] == null ? 0 : rec['checkOut'] != null ? rec['workMinutes'] : DateTime.now().difference(DateTime.parse(rec['checkIn'])).inMinutes;
+    final day = today?['day'] as Map?;
+    final worked = day?['workMinutes'] ?? (rec?['checkIn'] == null ? 0 : rec['checkOut'] != null ? rec['workMinutes'] : DateTime.now().difference(DateTime.parse(rec['checkIn'])).inMinutes);
     return Scaffold(
       appBar: AppBar(
         title: Row(children: [ClipRRect(borderRadius: r6, child: Image.asset('assets/icon.png', width: 28, height: 28)), const SizedBox(width: 10), const Text('RarevoAtt', style: TextStyle(fontWeight: FontWeight.w700, color: C.dark))]),
@@ -97,6 +99,8 @@ class HomeScreenState extends State<HomeScreen> {
               _stat('Check-out', fmtT(rec?['checkOut'])),
               _stat('Worked', fmtMin(worked)),
             ]),
+            if (day != null) ...[const SizedBox(height: 14), DayStrip(day)],
+            if (today?['wfhToday'] == true || rec?['wfh'] == true) const Padding(padding: EdgeInsets.only(top: 10), child: Row(children: [Icon(Icons.home_outlined, size: 16, color: C.wfh), SizedBox(width: 6), Text('Work from home today: check in from home', style: TextStyle(color: C.wfh, fontSize: 13, fontWeight: FontWeight.w500))])),
             const SizedBox(height: 14),
             FilledButton.icon(
               onPressed: () => widget.goTo(1),
@@ -110,6 +114,10 @@ class HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 12),
             Expanded(child: _shortcut(Icons.location_on_outlined, today?['office']?['name'] ?? 'No office', null)),
           ]),
+          if (wfh != null) Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _shortcut(Icons.home_work_outlined, 'Work from home this month: ${wfh!['used']}${wfh!['limit'] != null ? ' / ${wfh!['limit']}' : ''}${(wfh!['pending'] ?? 0) > 0 ? ' (${wfh!['pending']} waiting)' : ''}', null),
+          ),
           SectionTitle('Recent attendance', trailing: TextButton(onPressed: () => widget.goTo(2), child: const Text('See all'))),
           Box(padding: EdgeInsets.zero, child: history.isEmpty
               ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No attendance yet', style: TextStyle(color: C.muted))))

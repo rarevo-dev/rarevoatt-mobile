@@ -70,7 +70,7 @@ class Reminders {
       final off = ((st.shift!['weeklyOffDays'] as List?) ?? [0]).map((e) => (e as num).toInt()).toSet();
       final holidays = (await _list('/leave/holidays')).map((h) => (h['date'] as String).substring(0, 10)).toSet();
       final leaves = await _list('/leave/requests?status=APPROVED');
-      bool onLeave(String d) => leaves.any((l) {
+      bool onLeave(String d) => leaves.where((l) => l['kind'] != 'WFH').any((l) {
             final ds = (l['dates'] as List?) ?? const [];
             if (ds.isNotEmpty) return ds.any((x) => (x as String).startsWith(d));
             return (l['fromDate'] as String).substring(0, 10).compareTo(d) <= 0 && (l['toDate'] as String).substring(0, 10).compareTo(d) >= 0;

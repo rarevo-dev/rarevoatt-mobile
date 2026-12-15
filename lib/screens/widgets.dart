@@ -54,3 +54,31 @@ void toast(BuildContext context, String msg, {bool error = false}) => ScaffoldMe
     ));
 
 String fmtMin(num? m) => (m == null || m == 0) ? '–' : '${m ~/ 60}h ${(m % 60).round()}m';
+
+/// Today's numbers from the server (`day` in /me/attendance/today): worked vs target, break used / allowed, exits.
+class DayStrip extends StatelessWidget {
+  final Map day;
+  const DayStrip(this.day, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final worked = (day['workMinutes'] as num?) ?? 0, target = (day['targetMinutes'] as num?) ?? 480;
+    final brk = (day['breakMinutes'] as num?) ?? 0, allowed = (day['breakAllowed'] as num?) ?? 0, extra = (day['extraBreakMinutes'] as num?) ?? 0;
+    final exits = (day['exitCount'] as num?) ?? 0;
+    final pct = target > 0 ? (worked / target).clamp(0, 1).toDouble() : 0.0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ClipRRect(borderRadius: r6, child: LinearProgressIndicator(value: pct, minHeight: 6, backgroundColor: C.border, color: pct >= 1 ? C.dark : C.primary)),
+      const SizedBox(height: 6),
+      Text('${(pct * 100).round()}% of ${fmtMin(target)}', style: const TextStyle(color: C.muted, fontSize: 12)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 14, runSpacing: 6, children: [
+        _chip(Icons.coffee_outlined, 'Break ${brk.round()} / ${allowed.round()} min', extra > 0 ? C.danger : C.text),
+        _chip(Icons.hourglass_bottom, extra > 0 ? '${extra.round()} min over' : '${((day['breakLeft'] as num?) ?? 0).round()} min left', extra > 0 ? C.danger : C.primary),
+        _chip(Icons.directions_walk, 'Went out ${exits.round()}×${exits > 0 ? ' · ${(day['exitMinutes'] as num? ?? 0).round()} min' : ''}', day['outNow'] == true ? C.warning : C.text),
+      ]),
+      if (extra > 0 && day['breakPaid'] == true) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Break over the allowed time is cut from your working hours.', style: TextStyle(color: C.danger, fontSize: 12))),
+      if (day['breakPaid'] == false) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Break time is not counted as working time.', style: TextStyle(color: C.muted, fontSize: 12))),
+    ]);
+  }
+
+  Widget _chip(IconData i, String t, Color c) => Row(mainAxisSize: MainAxisSize.min, children: [Icon(i, size: 15, color: c), const SizedBox(width: 4), Text(t, style: TextStyle(fontSize: 13, color: c, fontWeight: FontWeight.w500))]);
+}

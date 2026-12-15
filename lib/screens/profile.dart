@@ -161,6 +161,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
                   : 'Work from home on these days. Your admin approves or rejects it.',
               style: const TextStyle(color: C.muted, fontSize: 13)),
             if (s != null && kind != 'WFH') Padding(padding: const EdgeInsets.only(top: 6), child: Text('Left this month: ${_n(s['remainingThisMonth'])}  ·  left this year: ${_n(s['remainingYear'])}', style: const TextStyle(color: C.primary, fontSize: 13, fontWeight: FontWeight.w600))),
+            if (s != null && kind == 'WFH' && s['wfh'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(s['wfh']['limit'] == null ? 'Work from home this month: ${s['wfh']['used']} day(s)' : 'Work from home this month: ${s['wfh']['used']} of ${s['wfh']['limit']} used${(s['wfh']['pending'] ?? 0) > 0 ? ', ${s['wfh']['pending']} waiting' : ''}', style: const TextStyle(color: C.wfh, fontSize: 13, fontWeight: FontWeight.w600))),
             const SizedBox(height: 12),
             if (kind != 'WFH' && types.isNotEmpty) ...[
               DropdownButtonFormField<String>(value: type, decoration: const InputDecoration(labelText: 'Kind of leave'), items: [for (final t in types) DropdownMenuItem(value: t['id'] as String, child: Text(t['name']))], onChanged: (v) => set(() => type = v)),
@@ -263,10 +264,12 @@ class _LeaveScreenState extends State<LeaveScreen> {
             Row(children: [_stat('Left this month', s['remainingThisMonth'], color: C.primary), _stat('Left this year', s['remainingYear'], color: C.primary)]),
             const SizedBox(height: 12),
             Row(children: [_stat('Yearly total', s['entitled'] ?? s['totalYearly']), _stat('Used', s['used'] ?? s['totalUsed']), _stat('Loss of pay', s['totalLop'], color: (s['totalLop'] as num) > 0 ? C.danger : null)]),
-            if (((s['extraPaid'] ?? 0) as num) > 0 || ((s['wfhDays'] ?? 0) as num) > 0) ...[
-              const SizedBox(height: 12),
-              Row(children: [_stat('Extra leave (paid)', s['extraPaid'] ?? 0), _stat('Work from home', s['wfhDays'] ?? 0), const Expanded(child: SizedBox())]),
-            ],
+            const SizedBox(height: 12),
+            Row(children: [
+              _stat('Work from home (month)', s['wfh'] == null ? (s['wfhDays'] ?? 0) : s['wfh']['limit'] == null ? '${s['wfh']['used']}' : '${s['wfh']['used']} / ${s['wfh']['limit']}', color: C.wfh),
+              _stat('Work from home (year)', s['wfh']?['year'] ?? s['wfhDays'] ?? 0),
+              _stat('Extra leave (paid)', s['extraPaid'] ?? 0),
+            ]),
             const SizedBox(height: 10),
             if (p != null) Text('${_n(p['yearly'])} days a year: ${_n(p['monthlyAccrual'])} added every month${p['monthlyLimit'] != null ? ', up to ${_n(p['monthlyLimit'])} usable in a month' : ''}${p['carryForward'] == true ? '. Unused days move to the next month' : '. Unused days lapse at month end'}.${(s['absentDays'] as num) > 0 ? ' Absent days: ${s['absentDays']} (${s['absentLop']} loss of pay).' : ''}', style: const TextStyle(color: C.muted, fontSize: 12)),
             if (s['months'] != null) TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: () => setState(() => showMonths = !showMonths), child: Text(showMonths ? 'Hide months' : 'Month by month')),

@@ -60,7 +60,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
       // Auto prompt: at the office and not checked in yet -> ask to confirm once per app open.
-      if (!_autoPrompted && nextType == 'CHECK_IN' && distance != null && distance! <= 0 && mounted) {
+      if (!_autoPrompted && !wfh && nextType == 'CHECK_IN' && distance != null && distance! <= 0 && mounted) {
         _autoPrompted = true;
         prompt('CHECK_IN', reason: 'arrived');
       }
@@ -68,6 +68,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Map? get rec => data?['record'];
+  /// Approved work from home today: check in / out from anywhere, no office area.
+  bool get wfh => data?['wfhToday'] == true || rec?['wfh'] == true;
+  Map? get day => data?['day'];
   Map? get office => data?['office'];
   bool get _checkedIn => rec?['checkIn'] != null || pendingToday.contains('CHECK_IN');
   bool get _checkedOut => rec?['checkOut'] != null || pendingToday.contains('CHECK_OUT');
@@ -163,7 +166,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     var verifying = false, submitted = false;
     try {
       if (!await locate()) return;
-      if (distance != null && distance! > 0) {
+      if (!wfh && distance != null && distance! > 0) {
         toast(context, 'You are ${distance!.round()} m outside ${office?['name']}. Move inside the office to continue.', error: true);
         return;
       }
@@ -272,7 +275,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   @override
   Widget build(BuildContext context) {
     final type = nextType;
-    final inside = distance != null && distance! <= 0;
+    final inside = wfh || (distance != null && distance! <= 0);
     final events = (rec?['events'] as List?) ?? [];
     final onBreak = events.isNotEmpty && events.last['type'] == 'BREAK_START';
     return Scaffold(
@@ -316,6 +319,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             const SizedBox(height: 4),
             Text(
               office == null ? 'No office assigned. Contact your admin.'
+                  : wfh ? 'Work from home today: check in and out from home'
                   : distance == null ? 'Getting your location…'
                   : inside ? 'You are inside ${office!['name']}'
                   : 'You are ${distance!.round()} m outside ${office!['name']}',
@@ -346,11 +350,26 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             KV('Check-in', fmtT(rec?['checkIn'])),
             KV('Check-out', fmtT(rec?['checkOut'])),
             KV('Late by', (rec?['lateMinutes'] ?? 0) > 0 ? '${rec!['lateMinutes']} min' : '–'),
-            if ((rec?['breakMinutes'] ?? 0) > 0) KV('Break', '${rec!['breakMinutes']} min'),
+            if (day != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: DayStrip(day!)),
+            if (day == null && (rec?['breakMinutes'] ?? 0) > 0) KV('Break', '${rec!['breakMinutes']} min'),
+            if (wfh) KV('Today', 'Work from home'),
             if ((rec?['visitMinutes'] ?? 0) > 0) KV('Client visit', '${rec!['visitMinutes']} min'),
             if ((rec?['extraMinutes'] ?? 0) > 0) KV('Extra hours', '${rec!['extraMinutes']} min'),
             KV('Shift', data?['shift'] == null ? '–' : '${data!['shift']['startTime']} – ${data!['shift']['endTime']}'),
           ])),
+          if (((day?['exits'] as List?) ?? const []).isNotEmpty) ...[
+            const SectionTitle('Out of the office'),
+            Box(padding: EdgeInsets.zero, child: Column(children: [
+              for (final x in (day!['exits'] as List))
+                ListTile(
+                  dense: true,
+                  leading: Icon(x['visit'] == true ? Icons.business_center_outlined : Icons.directions_walk, size: 18, color: x['back'] == null ? C.warning : C.muted),
+                  title: Text('${fmtT(x['out'])} – ${x['back'] == null ? 'still out' : fmtT(x['back'])}'),
+                  subtitle: Text(x['visit'] == true ? 'Client visit' : 'Break'),
+                  trailing: Text('${x['minutes']} min', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+            ])),
+          ],
           if (events.isNotEmpty) ...[
             const SectionTitle('Activity'),
             Box(padding: EdgeInsets.zero, child: Column(children: [
@@ -359,7 +378,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             ])),
           ],
           const SizedBox(height: 10),
-          const Text('Leaving the office during your shift starts a break automatically (or client visit time if you asked for one). Leaving after your shift checks you out. Coming back after check-out counts as extra hours.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
+          Text('Leaving the office during your shift starts a break automatically (or client visit time if you asked for one). Your allowed break is ${data?['rules']?['breakMinutes'] ?? 60} min a day${data?['rules']?['breakPaid'] == false ? ' (not counted as work)' : ''}; steps out shorter than ${data?['rules']?['exitGraceMinutes'] ?? 15} min are ignored. Leaving after your shift checks you out. Coming back after check-out counts as extra hours.', style: const TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
           const SizedBox(height: 6),
           const Text('Arrival is detected automatically when you reach the office. Your arrival time is saved and you confirm with fingerprint, face or a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
