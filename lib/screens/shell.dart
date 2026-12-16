@@ -1,3 +1,4 @@
+import 'location_gate.dart';
 import 'package:flutter/material.dart';
 import '../services/api.dart';
 import '../services/day_state.dart';
@@ -66,7 +67,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       Outbox.flush();
       if (isWeb) ZoneWatch.resume();
       homeKey.currentState?.load();
-      attKey.currentState?.load();
+      attKey.currentState?.resumed();
     }
   }
 
@@ -79,17 +80,23 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => attKey.currentState?.prompt(p == 'checkout' ? 'CHECK_OUT' : 'CHECK_IN', reason: p));
   }
 
+  /// Office geofence for background arrival / leaving. Needs "Allow all the time" (register() checks it);
+  /// LocationGate calls this again as soon as the employee allows it.
+  Future<void> _registerGeofence() async {
+    try {
+      final (t, _) = await Api.getCached('/me/attendance/today');
+      final o = t['office'];
+      if (o != null && o['latitude'] != null) {
+        await GeofenceService.register(lat: (o['latitude'] as num).toDouble(), lng: (o['longitude'] as num).toDouble(), radius: (o['radiusM'] as num).toDouble());
+      }
+    } catch (_) {}
+  }
+
   Future<void> _setup() async {
     await Notify.requestPermission();
     if (mounted) await Updater.check(context);
     if (isWeb) await WebPush.resubscribe();
-    try {
-      final (t, _) = await Api.getCached('/me/attendance/today');
-      final o = t['office'];
-      if (o != null && o['latitude'] != null && await GeofenceService.ensurePermissions()) {
-        await GeofenceService.register(lat: (o['latitude'] as num).toDouble(), lng: (o['longitude'] as num).toDouble(), radius: (o['radiusM'] as num).toDouble());
-      }
-    } catch (_) {}
+    await _registerGeofence(); // the location permission itself is asked by LocationGate
     // Saved on the phone for offline use: holidays and approved leave (no reminders on those days).
     await Api.getCached('/leave/holidays').catchError((_) => (null, true));
     await Api.getCached('/leave/requests?status=APPROVED').catchError((_) => (null, true));
@@ -99,7 +106,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => LocationGate(onGranted: _registerGeofence, child: Scaffold(
         body: IndexedStack(index: tab, children: [
           HomeScreen(key: homeKey, goTo: (i) => setState(() => tab = i)),
           AttendanceScreen(key: attKey, onChanged: () => homeKey.currentState?.load()),
@@ -116,5 +123,5 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
           ],
         ),
-      );
+      ));
 }

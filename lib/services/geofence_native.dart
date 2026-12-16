@@ -1,3 +1,4 @@
+import 'wifi.dart';
 import 'dart:isolate';
 import 'dart:ui';
 import 'package:flutter/widgets.dart';
@@ -71,7 +72,7 @@ Future<void> _zone(DateTime at, double? lat, double? lng) async {
     if (await Api.token() == null) return;
     await Outbox.flush();
     if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-    final r = await Api.zone(lat: lat, lng: lng, at: at);
+    final r = await Api.zone(lat: lat, lng: lng, at: at, bssid: (await OfficeWifi.read()).bssid);
     final action = r is Map ? r['action'] : null;
     await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
     switch (action) {

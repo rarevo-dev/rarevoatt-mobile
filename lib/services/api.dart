@@ -116,10 +116,12 @@ class Api {
   /// [capturedAt] is set when the punch was made without internet and is being sent later.
   static Future<dynamic> punch({
     required String type,
-    required double lat,
-    required double lng,
+    double? lat,
+    double? lng,
     Uint8List? photo,
     String source = 'app',
+    String? ssid,
+    String? bssid,
     String? method,
     String? clientId,
     DateTime? capturedAt,
@@ -130,8 +132,10 @@ class Api {
           ..headers.addAll(await _headers(json: false))
           ..fields.addAll({
             'type': type,
-            'latitude': '$lat',
-            'longitude': '$lng',
+            if (lat != null) 'latitude': '$lat',
+            if (lng != null) 'longitude': '$lng',
+            if (ssid != null) 'ssid': ssid,
+            if (bssid != null) 'bssid': bssid,
             'source': source,
             'clientId': clientId ?? const Uuid().v4(),
             if (method != null) 'method': method,
@@ -149,13 +153,14 @@ class Api {
 
   /// After check-in: where the phone is. The server turns leaving / coming back into breaks, check-out and extra hours.
   /// Returns e.g. {action: break_start | break_end | checked_out | extra_start | extra_end | none}.
-  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId}) => post('/me/attendance/zone', {
+  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId, String? bssid}) => post('/me/attendance/zone', {
         'latitude': lat,
         'longitude': lng,
         'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
         'deviceNow': DateTime.now().toUtc().toIso8601String(),
         'clientId': clientId ?? const Uuid().v4(),
         if (offline) 'offline': true,
+        if (bssid != null) 'bssid': bssid, // office WiFi router: the server keeps the phone "inside" while on it
       });
 
   /// Tells the server where the employee is before check-in: ARRIVED, VERIFYING, CANCELLED or LEFT.

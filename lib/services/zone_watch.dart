@@ -1,3 +1,4 @@
+import 'wifi.dart';
 import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 import 'api.dart';
@@ -89,7 +90,7 @@ class ZoneWatch {
     final now = DateTime.now();
     try {
       await Outbox.flush();
-      final r = await Api.zone(lat: p.latitude, lng: p.longitude);
+      final r = await Api.zone(lat: p.latitude, lng: p.longitude, bssid: (await OfficeWifi.read()).bssid);
       final action = r is Map ? r['action'] : null;
       if (action != null && action != 'none' && action != 'presence') {
         await Api.getCached('/me/attendance/today').catchError((_) => (null, true));

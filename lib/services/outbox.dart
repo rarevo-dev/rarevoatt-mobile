@@ -50,7 +50,7 @@ class Outbox {
   }
 
   /// Saves a check-in / check-out / break for later, selfie included (kept in app storage).
-  static Future<void> addPunch({required String type, required double lat, required double lng, Uint8List? photo, String? method, String source = 'app', DateTime? at, String? webauthn}) async {
+  static Future<void> addPunch({required String type, double? lat, double? lng, String? ssid, String? bssid, Uint8List? photo, String? method, String source = 'app', DateTime? at, String? webauthn}) async {
     final id = const Uuid().v4();
     await _add({
       'id': id,
@@ -58,6 +58,8 @@ class Outbox {
       'type': type,
       'lat': lat,
       'lng': lng,
+      if (ssid != null) 'ssid': ssid,
+      if (bssid != null) 'bssid': bssid,
       'method': method,
       if (photo != null) 'photo64': base64Encode(photo),
       if (webauthn != null) 'webauthn': webauthn,
@@ -105,8 +107,10 @@ class Outbox {
         if (it['kind'] == 'punch') {
           await Api.punch(
             type: it['type'],
-            lat: (it['lat'] as num).toDouble(),
-            lng: (it['lng'] as num).toDouble(),
+            lat: (it['lat'] as num?)?.toDouble(),
+            lng: (it['lng'] as num?)?.toDouble(),
+            ssid: it['ssid'],
+            bssid: it['bssid'],
             photo: it['photo64'] == null ? null : base64Decode(it['photo64']),
             webauthn: it['webauthn'],
             method: it['method'],

@@ -11,6 +11,7 @@ import '../services/platform.dart';
 import '../services/verify.dart';
 import '../services/zone_watch.dart';
 import '../services/zone.dart';
+import '../services/wifi.dart';
 import 'visits.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
@@ -28,6 +29,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   Map? data;
   Position? pos;
   double? distance; // metres outside the office area (0 = inside)
+  bool onWifi = false; // on the office WiFi: counts as inside, GPS not needed
+  ({String? ssid, String? bssid}) wifi = (ssid: null, bssid: null);
   String step = '';
   bool busy = false;
   bool _autoPrompted = false;
@@ -59,10 +62,14 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final stale = cached && d['record'] != null && !(d['record']['date'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10));
       if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
-      // Auto prompt: at the office and not checked in yet -> ask to confirm once per app open.
-      if (!_autoPrompted && !wfh && nextType == 'CHECK_IN' && distance != null && distance! <= 0 && mounted) {
+      await checkWifi(); // after GPS, so the server can remember this WiFi if the phone is inside the office area
+      // Auto prompt when the app opens and the employee is not checked in yet:
+      // at the office (GPS or office WiFi), opened by the "joined office WiFi" shortcut, or special access in shift time.
+      final atOffice = onWifi || (distance != null && distance! <= 0);
+      if (!_autoPrompted && !wfh && nextType == 'CHECK_IN' && (atOffice || _fromShortcut || (anywhere && _shiftNear)) && mounted) {
         _autoPrompted = true;
-        prompt('CHECK_IN', reason: 'arrived');
+        _fromShortcut = false;
+        prompt('CHECK_IN', reason: !atOffice && anywhere ? 'shift_start' : 'arrived');
       }
     } catch (_) {}
   }
@@ -70,6 +77,21 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   Map? get rec => data?['record'];
   /// Approved work from home today: check in / out from anywhere, no office area.
   bool get wfh => data?['wfhToday'] == true || rec?['wfh'] == true;
+  /// Special access from the admin: check in from anywhere (no office area / WiFi), still with fingerprint / face / selfie.
+  bool get anywhere => data?['anywhere'] == true;
+  /// Additional hours running (after check-out).
+  bool get inExtra {
+    final ev = ((rec?['events'] as List?) ?? []).where((x) => x['type'] == 'EXTRA_IN' || x['type'] == 'EXTRA_OUT').toList();
+    return ev.isNotEmpty && ev.last['type'] == 'EXTRA_IN';
+  }
+  /// Web app opened by the iPhone Shortcuts automation "when joining office WiFi" (…/app/?checkin=wifi).
+  static bool _fromShortcut = isWeb && Uri.base.queryParameters['checkin'] != null;
+
+  /// App came back to the screen: scan again and offer check-in again if needed.
+  void resumed() {
+    _autoPrompted = false;
+    load();
+  }
   Map? get day => data?['day'];
   Map? get office => data?['office'];
   bool get _checkedIn => rec?['checkIn'] != null || pendingToday.contains('CHECK_IN');
@@ -86,12 +108,19 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     try {
       await Outbox.flush(); // older offline items must reach the server first
       if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-      await Api.punch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, webauthn: webauthn);
+      await Api.punch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn);
       return false;
     } on OfflineException {
-      await Outbox.addPunch(type: type, lat: pos!.latitude, lng: pos!.longitude, photo: photo, method: method, webauthn: webauthn);
+      await Outbox.addPunch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn);
       return true;
     }
+  }
+
+  /// Office WiFi check. Either WiFi or GPS is enough to check in.
+  Future<void> checkWifi() async {
+    final w = await OfficeWifi.read();
+    final at = await OfficeWifi.atOffice(ssid: w.ssid, bssid: w.bssid, lat: pos?.latitude, lng: pos?.longitude);
+    if (mounted) setState(() { wifi = w; onWifi = at; });
   }
 
   Future<bool> locate({bool silent = false}) async {
@@ -159,22 +188,62 @@ class AttendanceScreenState extends State<AttendanceScreen> {
 
   Map? get office0 => office;
 
-  Future<void> punch() async {
-    final type = nextType;
+  /// From 30 min before the shift start until the shift end.
+  bool get _shiftNear {
+    final s = data?['shift'];
+    if (s == null) return true;
+    int m(String t) => int.parse(t.split(':')[0]) * 60 + int.parse(t.split(':')[1]);
+    final n = DateTime.now(), now = n.hour * 60 + n.minute;
+    return now >= m(s['startTime']) - 30 && now < m(s['endTime']);
+  }
+
+  /// "Start additional hours" after check-out (at the office or with special access; fingerprint / face / selfie),
+  /// or "End additional hours". They also end by themselves at the time the admin set, unless still in the office.
+  Future<void> extraToggle() async {
+    if (busy) return;
+    final start = !inExtra;
+    if (start) {
+      setState(() { busy = true; step = 'Checking your location…'; });
+      final wifiCheck = checkWifi();
+      final located = await locate(silent: true);
+      await wifiCheck;
+      if (mounted) setState(() { busy = false; step = ''; });
+      if (!onWifi && !anywhere) {
+        if (!located && !await locate()) return;
+        if (distance != null && distance! > 0) {
+          if (mounted) toast(context, 'Additional hours start at the office. You are ${distance!.round()} m outside ${office?['name']}.', error: true);
+          return;
+        }
+      }
+    }
+    await punch(start ? 'EXTRA_IN' : 'EXTRA_OUT');
+  }
+
+  Future<void> punch([String? forced]) async {
+    final type = forced ?? nextType;
     if (type == 'DONE' || busy) return;
+    final extra = type == 'EXTRA_IN' || type == 'EXTRA_OUT';
     setState(() { busy = true; step = 'Checking your location…'; });
     var verifying = false, submitted = false;
     try {
-      if (!await locate()) return;
-      if (!wfh && distance != null && distance! > 0) {
-        toast(context, 'You are ${distance!.round()} m outside ${office?['name']}. Move inside the office to continue.', error: true);
-        return;
+      // Office WiFi or GPS: either one is enough. On office WiFi a missing or poor GPS fix does not block.
+      final wifiCheck = checkWifi();
+      final located = extra ? pos != null : await locate(silent: true);
+      await wifiCheck;
+      if (!extra && !onWifi && !wfh && !anywhere) {
+        if (!located && !await locate()) return; // shows why GPS failed
+        if (distance != null && distance! > 0) {
+          if (mounted) toast(context, 'You are ${distance!.round()} m outside ${office?['name']}. Move inside the office or connect to the office WiFi to continue.', error: true);
+          return;
+        }
+      } else if (!located && wfh) {
+        if (!await locate()) return;
       }
       Uint8List? photo;
       String? webauthn;
       String? method;
       final vm = (data?['shift']?['verifyMethod'] ?? 'EITHER') as String;
-      final needVerify = type == 'CHECK_IN' || data?['shift']?['checkoutSelfie'] == true;
+      final needVerify = type == 'CHECK_IN' || type == 'EXTRA_IN' || (type == 'CHECK_OUT' && data?['shift']?['checkoutSelfie'] == true);
       if (needVerify) {
         final canBio = await Verify.biometricAvailable();
         String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
@@ -190,7 +259,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             setState(() => step = 'Confirm with fingerprint or face…');
             String? proof;
             try {
-              proof = await Verify.biometric(type == 'CHECK_IN' ? 'Confirm your check-in' : 'Confirm your check-out');
+              proof = await Verify.biometric(type == 'CHECK_IN' ? 'Confirm your check-in' : type == 'EXTRA_IN' ? 'Confirm additional hours' : 'Confirm your check-out');
             } on OfflineException {
               // Web app passkeys are checked by the server; with no internet use a selfie instead.
               if (vm == 'BIOMETRIC') { toast(context, 'No internet. Face ID check-in needs internet; try again when online.', error: true); return; }
@@ -214,7 +283,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           photo = await x.readAsBytes();
           method = 'selfie';
         }
-      } else {
+      } else if (type == 'CHECK_OUT') {
         final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
               shape: const RoundedRectangleBorder(borderRadius: r6),
               title: const Text('Check out now?'),
@@ -228,9 +297,10 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final saved = await _send(type, photo: photo, method: method, webauthn: webauthn);
       if (type == 'CHECK_IN') (await SharedPreferences.getInstance()).remove('arrivedAt');
       if (!mounted) return;
+      const labels = {'CHECK_IN': 'Check-in', 'CHECK_OUT': 'Check-out', 'EXTRA_IN': 'Additional hours start', 'EXTRA_OUT': 'Additional hours end'};
       toast(context, saved
-          ? 'No internet. ${type == 'CHECK_IN' ? 'Check-in' : 'Check-out'} saved on your phone with its time and will be sent automatically.'
-          : type == 'CHECK_IN' ? 'Checked in successfully' : 'Checked out successfully');
+          ? 'No internet. ${labels[type]} saved on your phone with its time and will be sent automatically.'
+          : type == 'CHECK_IN' ? 'Checked in successfully' : type == 'EXTRA_IN' ? 'Additional hours started' : type == 'EXTRA_OUT' ? 'Additional hours ended' : 'Checked out successfully');
       await load();
       await Reminders.sync();
       widget.onChanged();
@@ -249,7 +319,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         builder: (ctx) => SafeArea(child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(type == 'CHECK_IN' ? 'Confirm check-in' : 'Confirm check-out', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            Text(type == 'CHECK_IN' ? 'Confirm check-in' : type == 'EXTRA_IN' ? 'Confirm additional hours' : 'Confirm check-out', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             const Text('Choose how to verify it is you', style: TextStyle(color: C.muted)),
             const SizedBox(height: 14),
@@ -275,7 +345,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   @override
   Widget build(BuildContext context) {
     final type = nextType;
-    final inside = wfh || (distance != null && distance! <= 0);
+    final inside = wfh || anywhere || onWifi || (distance != null && distance! <= 0);
     final events = (rec?['events'] as List?) ?? [];
     final onBreak = events.isNotEmpty && events.last['type'] == 'BREAK_START';
     return Scaffold(
@@ -320,6 +390,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             Text(
               office == null ? 'No office assigned. Contact your admin.'
                   : wfh ? 'Work from home today: check in and out from home'
+                  : anywhere ? 'Special access: check in from anywhere'
+                  : onWifi ? 'Connected to ${office!['name']} WiFi'
                   : distance == null ? 'Getting your location…'
                   : inside ? 'You are inside ${office!['name']}'
                   : 'You are ${distance!.round()} m outside ${office!['name']}',
@@ -332,6 +404,13 @@ class AttendanceScreenState extends State<AttendanceScreen> {
                 onPressed: busy || office == null ? null : punch,
                 icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Icon(type == 'CHECK_IN' ? Icons.login : Icons.logout, size: 20),
                 label: Text(busy ? step : type == 'CHECK_IN' ? 'Check in' : 'Check out'),
+              ),
+            if (type == 'DONE')
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: inExtra
+                    ? FilledButton.icon(onPressed: busy ? null : extraToggle, icon: const Icon(Icons.stop_circle_outlined, size: 20), label: Text(busy ? step : 'End additional hours'))
+                    : OutlinedButton.icon(onPressed: busy ? null : extraToggle, icon: const Icon(Icons.add, size: 20), label: Text(busy ? step : 'Start additional hours')),
               ),
             if (type == 'CHECK_OUT') ...[
               const SizedBox(height: 10),
