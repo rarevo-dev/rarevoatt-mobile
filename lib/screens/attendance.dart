@@ -188,6 +188,22 @@ class AttendanceScreenState extends State<AttendanceScreen> {
 
   Map? get office0 => office;
 
+  /// When the fingerprint / face / selfie confirmed the check-in (the check-in time itself is the office arrival).
+  String? get _verified {
+    final ev = ((rec?['events'] as List?) ?? []).where((x) => x['type'] == 'CHECK_IN').firstOrNull;
+    if (ev == null) return null;
+    if (ev['method'] == 'auto') return 'Not verified';
+    final at = DateTime.tryParse(ev['at'] ?? ''), got = DateTime.tryParse(ev['receivedAt'] ?? '');
+    if (ev['offline'] == true || at == null || got == null || got.difference(at).inMinutes.abs() < 1) return null;
+    return fmtT(ev['receivedAt']);
+  }
+
+  /// Left the office and not back yet: if they do not come back, this becomes the check-out time.
+  String? get _leftAt {
+    final ev = ((rec?['events'] as List?) ?? []).where((x) => x['type'] == 'BREAK_START' || x['type'] == 'BREAK_END').toList();
+    return ev.isNotEmpty && ev.last['type'] == 'BREAK_START' && ev.last['source'] == 'geofence' ? ev.last['at'] : null;
+  }
+
   /// From 30 min before the shift start until the shift end.
   bool get _shiftNear {
     final s = data?['shift'];
@@ -426,8 +442,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           const SectionTitle('Today'),
           Box(child: Column(children: [
             KV('Status', pendingToday.isNotEmpty ? '${_checkedOut ? 'Checked out' : 'Checked in'} (waiting to sync)' : rec == null ? 'Not checked in' : statusLabel(rec!['checkOut'] == null && rec!['checkIn'] != null ? 'WORKING' : rec!['status'])),
-            KV('Check-in', fmtT(rec?['checkIn'])),
-            KV('Check-out', fmtT(rec?['checkOut'])),
+            KV('Check-in (reached office)', fmtT(rec?['checkIn'])),
+            if (_verified != null) KV('Verified', _verified!),
+            KV('Check-out', rec?['checkOut'] != null ? fmtT(rec?['checkOut']) : _leftAt != null ? 'Left ${fmtT(_leftAt)} (not back yet)' : '–'),
             KV('Late by', (rec?['lateMinutes'] ?? 0) > 0 ? '${rec!['lateMinutes']} min' : '–'),
             if (day != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: DayStrip(day!)),
             if (day == null && (rec?['breakMinutes'] ?? 0) > 0) KV('Break', '${rec!['breakMinutes']} min'),
@@ -442,9 +459,10 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               for (final x in (day!['exits'] as List))
                 ListTile(
                   dense: true,
-                  leading: Icon(x['visit'] == true ? Icons.business_center_outlined : Icons.directions_walk, size: 18, color: x['back'] == null ? C.warning : C.muted),
+                  leading: Icon(x['visit'] == true ? Icons.business_center_outlined : Icons.directions_walk, size: 18, color: (x['visitMinutes'] ?? 0) > 0 ? const Color(0xFF2F7FC1) : x['back'] == null ? C.warning : C.muted),
                   title: Text('${fmtT(x['out'])} – ${x['back'] == null ? 'still out' : fmtT(x['back'])}'),
-                  subtitle: Text(x['visit'] == true ? 'Client visit' : 'Break'),
+                  subtitle: Text((x['visitMinutes'] ?? 0) > 0 ? 'Client visit (approved) · ${x['visitMinutes']} min counted as work' : x['visit'] == true ? 'Client visit (waiting for approval)' : 'Break',
+                      style: TextStyle(color: (x['visitMinutes'] ?? 0) > 0 ? const Color(0xFF2F7FC1) : null)),
                   trailing: Text('${x['minutes']} min', style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
             ])),
