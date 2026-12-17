@@ -492,7 +492,7 @@ String _eventLabel(Map e) {
     case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (checked out)' : 'Break started';
     case 'BREAK_END': return auto ? 'Back in office (checked in again)' : 'Break ended';
     case 'EXTRA_IN': return 'Extra hours started';
-    case 'EXTRA_OUT': return 'Extra hours ended';
+    case 'EXTRA_OUT': return switch (e['method']) { 'outside' => 'Extra hours stopped outside the office (counted until you left)', 'not_stopped' => 'Extra hours not stopped: not counted', 'lost' => 'Extra hours ended (left the office)', 'end_time' => 'Extra hours stopped at the end time', _ => 'Extra hours ended' };
   }
   return (e['type'] as String).replaceAll('_', ' ').toLowerCase();
 }
