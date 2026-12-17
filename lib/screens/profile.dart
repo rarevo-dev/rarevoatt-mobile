@@ -225,7 +225,40 @@ class _LeaveScreenState extends State<LeaveScreen> {
     }
   }
 
+  /// Every credit and deduction this year, with the running balance.
+  Future<void> showLedger() async {
+    try {
+      final d = await Api.get('/leave/ledger');
+      if (!mounted) return;
+      final df = DateFormat('d MMM');
+      showModalBottomSheet(context: context, isScrollControlled: true, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))), builder: (c) => DraggableScrollableSheet(
+        expand: false, initialChildSize: .75, maxChildSize: .95,
+        builder: (c, sc) => ListView(controller: sc, padding: const EdgeInsets.all(16), children: [
+          Text('Leave ledger ${d['year']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          Text('Balance now: ${_n(d['balance'])}. Waiting and rejected requests never change it.', style: const TextStyle(color: C.muted, fontSize: 13)),
+          const Divider(height: 20),
+          for (final l in (d['lines'] as List)) Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(children: [
+              SizedBox(width: 56, child: Text(df.format(DateTime.parse(l['date'])), style: const TextStyle(color: C.muted, fontSize: 13))),
+              Expanded(child: Text(l['label'], style: const TextStyle(fontSize: 13))),
+              SizedBox(width: 52, child: Text('${(l['days'] as num) > 0 ? '+' : ''}${_n(l['days'])}', textAlign: TextAlign.right, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: (l['days'] as num) < 0 ? C.danger : (l['days'] as num) > 0 ? C.primary : C.muted))),
+              SizedBox(width: 52, child: Text(_n(l['balance']), textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+            ]),
+          ),
+        ]),
+      ));
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    }
+  }
+
   Future<void> cancel(Map r) async {
+    if (r['status'] == 'APPROVED') {
+      final go = await showDialog<bool>(context: context, builder: (c) => AlertDialog(shape: const RoundedRectangleBorder(borderRadius: r6), title: const Text('Cancel this leave?'), content: const Text('The days go back to your leave balance.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancel leave'))]));
+      if (go != true) return;
+    }
     try {
       await Api.delete('/leave/requests/${r['id']}');
       load();
@@ -253,7 +286,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final p = s?['policy'] as Map?;
     return Scaffold(
-      appBar: AppBar(title: const Text('Leave')),
+      appBar: AppBar(title: const Text('Leave'), actions: [TextButton.icon(onPressed: showLedger, icon: const Icon(Icons.receipt_long_outlined, size: 18), label: const Text('Ledger'))]),
       floatingActionButton: FloatingActionButton.extended(backgroundColor: C.primary, foregroundColor: Colors.white, shape: const RoundedRectangleBorder(borderRadius: r6), onPressed: request, icon: const Icon(Icons.add), label: const Text('New request')),
       body: RefreshIndicator(
         onRefresh: load,
@@ -301,7 +334,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
             child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name']].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
-                StatusBadge(r['status'] == 'PENDING' ? 'LATE' : r['status'] == 'APPROVED' ? 'PRESENT' : 'ABSENT', label: statusLabel(r['status'])),
+                StatusBadge(r['status'] == 'PENDING' ? 'LATE' : r['status'] == 'APPROVED' ? 'PRESENT' : r['status'] == 'CANCELLED' ? 'OUT' : 'ABSENT', label: statusLabel(r['status'])),
               ]),
               const SizedBox(height: 4),
               Text(_days(r).map((d) => df.format(DateTime.parse(d))).join(', '), style: const TextStyle(color: C.muted)),
@@ -309,7 +342,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
               if (r['kind'] == 'EXTRA' && r['status'] == 'APPROVED') Text(r['extraPaid'] == true ? 'Approved as paid leave' : 'Approved as loss of pay', style: TextStyle(color: r['extraPaid'] == true ? C.primary : C.danger, fontSize: 13)),
               if (r['kind'] != 'EXTRA' && (r['lopDays'] ?? 0) > 0) Text('${r['paidDays']} paid · ${r['lopDays']} loss of pay', style: const TextStyle(color: C.danger, fontSize: 13)),
               if (r['adminNote'] != null) Text('Admin: ${r['adminNote']}', style: const TextStyle(color: C.muted, fontSize: 13)),
-              if (r['status'] == 'PENDING') Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => cancel(r), child: const Text('Cancel request'))),
+              if (r['status'] == 'PENDING' || (r['status'] == 'APPROVED' && _days(r).isNotEmpty && DateTime.parse(_days(r).first).isAfter(DateTime.now()))) Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => cancel(r), child: const Text('Cancel request'))),
             ])),
           ),
         ]),
