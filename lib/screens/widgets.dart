@@ -15,12 +15,17 @@ class StatusBadge extends StatelessWidget {
   const StatusBadge(this.status, {super.key, this.label});
   @override
   Widget build(BuildContext context) {
-    final c = statusColor(status);
+    // Late shows as Present with an orange dot.
+    final late = status == 'LATE' && label == null;
+    final c = statusColor(late ? 'PRESENT' : status);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: c.withOpacity(.1), borderRadius: BorderRadius.circular(4)),
-      child: Text(label ?? statusLabel(status), style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(late ? 'Present' : label ?? statusLabel(status), style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+        if (late) Container(margin: const EdgeInsets.only(left: 5), width: 7, height: 7, decoration: const BoxDecoration(color: C.warning, shape: BoxShape.circle)),
+      ]),
     );
   }
 }
@@ -73,7 +78,9 @@ class DayStrip extends StatelessWidget {
       Wrap(spacing: 14, runSpacing: 6, children: [
         _chip(Icons.coffee_outlined, 'Break ${brk.round()} / ${allowed.round()} min', extra > 0 ? C.danger : C.text),
         _chip(Icons.hourglass_bottom, extra > 0 ? '${extra.round()} min over' : '${((day['breakLeft'] as num?) ?? 0).round()} min left', extra > 0 ? C.danger : C.primary),
-        _chip(Icons.directions_walk, 'Went out ${exits.round()}×${exits > 0 ? ' · ${(day['exitMinutes'] as num? ?? 0).round()} min' : ''}', day['outNow'] == true ? C.warning : C.text),
+        _chip(Icons.directions_walk, day['exitIsCheckout'] == true
+            ? 'Out of office ${exits.round()}×${exits > 0 ? ' · ${((day['outMinutes'] as num?) ?? 0).round()} min not counted' : ''}'
+            : 'Went out ${exits.round()}×${exits > 0 ? ' · ${(day['exitMinutes'] as num? ?? 0).round()} min' : ''}', day['outNow'] == true ? C.warning : C.text),
       ]),
       if (extra > 0 && day['breakPaid'] == true) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Break over the allowed time is cut from your working hours.', style: TextStyle(color: C.danger, fontSize: 12))),
       if (day['breakPaid'] == false) const Padding(padding: EdgeInsets.only(top: 6), child: Text('Break time is not counted as working time.', style: TextStyle(color: C.muted, fontSize: 12))),

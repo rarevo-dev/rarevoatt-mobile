@@ -489,8 +489,8 @@ String _eventLabel(Map e) {
   switch (e['type']) {
     case 'CHECK_IN': return 'Checked in';
     case 'CHECK_OUT': return auto ? 'Checked out (left office)' : 'Checked out';
-    case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (break)' : 'Break started';
-    case 'BREAK_END': return auto ? 'Back in office' : 'Break ended';
+    case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (checked out)' : 'Break started';
+    case 'BREAK_END': return auto ? 'Back in office (checked in again)' : 'Break ended';
     case 'EXTRA_IN': return 'Extra hours started';
     case 'EXTRA_OUT': return 'Extra hours ended';
   }
