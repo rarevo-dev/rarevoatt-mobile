@@ -7,7 +7,7 @@ import '../theme.dart';
 /// Android app: attendance needs location "Allow all the time" (office arrival, breaks and check-out are detected
 /// in the background). Until it is given, this full screen stays in front, and it comes back whenever the
 /// permission or GPS is turned off. Once given, Android does not ask again.
-/// The web app cannot get "all the time" location (browsers only allow it while the app is open), so it is not blocked.
+/// Web app: browsers only allow location while the app is open, so it needs "Allow" for this site; until then it is blocked too.
 class LocationGate extends StatefulWidget {
   final Widget child;
   /// Called when the permission is given (e.g. to register the background geofence).
@@ -26,7 +26,7 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (isWeb) { ok = true; } else { _check(ask: true); }
+    isWeb ? _checkWeb() : _check(ask: true);
   }
 
   @override
@@ -39,6 +39,17 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (!isWeb && s == AppLifecycleState.resumed && !asking) _check();
+  }
+
+  bool webBlocked = false; // the browser said "never" for this site: only the browser settings can change it
+
+  Future<void> _checkWeb({bool ask = false}) async {
+    var p = await Geolocator.checkPermission();
+    if (ask && p == LocationPermission.denied) p = await Geolocator.requestPermission();
+    if (!mounted) return;
+    final was = ok;
+    setState(() { webBlocked = p == LocationPermission.deniedForever; ok = p == LocationPermission.always || p == LocationPermission.whileInUse; });
+    if (ok == true && was == false) widget.onGranted?.call();
   }
 
   Future<void> _check({bool ask = false}) async {
@@ -56,6 +67,10 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
   Future<void> allow() async {
     if (asking) return;
     asking = true;
+    if (isWeb) {
+      try { await _checkWeb(ask: true); } finally { asking = false; if (mounted) setState(() {}); }
+      return;
+    }
     try {
       if (gpsOff) { await Geolocator.openLocationSettings(); return; }
       var s = await Permission.locationWhenInUse.request();
@@ -79,26 +94,30 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
           child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Icon(Icons.location_on, size: 64, color: C.primary),
             const SizedBox(height: 16),
-            Text(gpsOff ? 'Turn on location (GPS)' : 'Allow location all the time',
+            Text(isWeb ? 'Allow location for RarevoAtt' : gpsOff ? 'Turn on location (GPS)' : 'Allow location all the time',
                 textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
             const SizedBox(height: 10),
             Text(
-              gpsOff
+              isWeb
+                  ? (webBlocked
+                      ? 'Location is blocked for this site. Open your browser settings (Safari: Settings → Apps → Safari → Location; Chrome: the lock icon next to the address), set Location to Allow, then reload.'
+                      : 'RarevoAtt needs your location to record check-in, breaks and check-out at the office. Tap Allow, then choose Allow on the browser question.')
+                  : gpsOff
                   ? 'RarevoAtt needs your phone location turned on to record attendance at the office.'
                   : 'RarevoAtt records your check-in, breaks and check-out when you arrive at or leave the office, even when the app is closed. '
                     'For this, location must be set to "Allow all the time". You only need to do this once.',
               textAlign: TextAlign.center, style: const TextStyle(color: C.muted),
             ),
-            if (!gpsOff) ...[
+            if (!gpsOff && !isWeb) ...[
               const SizedBox(height: 16),
               const Text('On the next screen: Permissions → Location → Allow all the time',
                   textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w500)),
             ],
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: asking ? null : allow,
-              icon: const Icon(Icons.settings),
-              label: Text(gpsOff ? 'Turn on location' : 'Allow all the time'),
+              onPressed: asking ? null : (isWeb && webBlocked ? _checkWeb : allow),
+              icon: Icon(isWeb ? Icons.location_on : Icons.settings),
+              label: Text(isWeb ? (webBlocked ? 'I allowed it, check again' : 'Allow location') : gpsOff ? 'Turn on location' : 'Allow all the time'),
             ),
           ]),
         ),

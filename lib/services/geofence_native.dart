@@ -1,9 +1,11 @@
 import 'wifi.dart';
+import 'dart:io' show Platform;
 import 'dart:isolate';
 import 'dart:ui';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:native_geofence/native_geofence.dart';
+import 'package:workmanager/workmanager.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
@@ -57,6 +59,26 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
     }
     await _zone(now, lat, lng);
   }
+}
+
+/// Android, every 15 min in the background (WorkManager): while today's day is open (checked in, or checked out with
+/// possible additional hours), sends a fresh GPS fix so the server knows the phone is still in the office. No report
+/// from the office for 30 min = additional hours end at the last time the phone was seen there.
+@pragma('vm:entry-point')
+void heartbeatDispatcher() {
+  Workmanager().executeTask((task, input) async {
+    WidgetsFlutterBinding.ensureInitialized();
+    try {
+      await Notify.init(background: true);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final st = await DayState.load();
+      if (st.checkedIn) await _zone(DateTime.now(), null, null);
+    } catch (e) {
+      debugPrint('Heartbeat failed: $e');
+    }
+    return true;
+  });
 }
 
 /// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
@@ -135,7 +157,7 @@ class UiPort {
 }
 
 class GeofenceService {
-  static const _id = 'rarevo_office';
+  static const _id = 'rarevo_office', _beat = 'rarevo_heartbeat';
 
   /// Asks for "Allow all the time" location so the OS can detect office arrival in the background.
   static Future<bool> ensurePermissions() async {
@@ -164,6 +186,10 @@ class GeofenceService {
         ),
       );
       await NativeGeofenceManager.instance.createGeofence(zone, geofenceTriggered);
+      if (Platform.isAndroid) {
+        await Workmanager().initialize(heartbeatDispatcher);
+        await Workmanager().registerPeriodicTask(_beat, _beat, frequency: const Duration(minutes: 15));
+      }
       return true;
     } catch (e) {
       debugPrint('Geofence registration failed: $e');
@@ -174,6 +200,9 @@ class GeofenceService {
   static Future<void> clear() async {
     try {
       await NativeGeofenceManager.instance.removeAllGeofences();
+    } catch (_) {}
+    try {
+      if (Platform.isAndroid) await Workmanager().cancelByUniqueName(_beat);
     } catch (_) {}
   }
 }

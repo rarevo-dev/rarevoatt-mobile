@@ -444,6 +444,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             KV('Status', pendingToday.isNotEmpty ? '${_checkedOut ? 'Checked out' : 'Checked in'} (waiting to sync)' : rec == null ? 'Not checked in' : statusLabel(rec!['checkOut'] == null && rec!['checkIn'] != null ? 'WORKING' : rec!['status'])),
             KV('Check-in (reached office)', fmtT(rec?['checkIn'])),
             if (_verified != null) KV('Verified', _verified!),
+            if (_verified == 'Not verified' && rec?['checkOut'] == null) Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: busy ? null : () => punch('CHECK_IN'), icon: const Icon(Icons.fingerprint, size: 18), label: const Text('Verify now'))),
             KV('Check-out', rec?['checkOut'] != null ? fmtT(rec?['checkOut']) : _leftAt != null ? 'Left ${fmtT(_leftAt)} (not back yet)' : '–'),
             KV('Late by', (rec?['lateMinutes'] ?? 0) > 0 ? '${rec!['lateMinutes']} min' : '–'),
             if (day != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: DayStrip(day!)),
@@ -492,7 +493,7 @@ String _eventLabel(Map e) {
     case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (checked out)' : 'Break started';
     case 'BREAK_END': return auto ? 'Back in office (checked in again)' : 'Break ended';
     case 'EXTRA_IN': return 'Extra hours started';
-    case 'EXTRA_OUT': return switch (e['method']) { 'outside' => 'Extra hours stopped outside the office (counted until you left)', 'not_stopped' => 'Extra hours not stopped: not counted', 'lost' => 'Extra hours ended (left the office)', 'end_time' => 'Extra hours stopped at the end time', _ => 'Extra hours ended' };
+    case 'EXTRA_OUT': return switch (e['method']) { 'outside' => 'Extra hours stopped outside the office (counted until you left)', 'not_stopped' => 'Extra hours not stopped: not counted', 'lost' => 'Extra hours ended (left the office)', 'end_time' => 'Extra hours stopped at the end time', 'no_location' => 'Extra hours ended: no location from the office for 30 min (counted until last seen)', 'admin' => 'Extra hours stopped by admin', 'admin_not_counted' => 'Extra hours stopped by admin: not counted', _ => 'Extra hours ended' };
   }
   return (e['type'] as String).replaceAll('_', ' ').toLowerCase();
 }
