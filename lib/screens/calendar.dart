@@ -4,6 +4,7 @@ import '../services/api.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
 import 'widgets.dart';
+import 'greeting.dart' show eventIcon;
 
 class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key});
@@ -33,6 +34,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Map? _rec(String k) => (data?['records'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
   Map? _hol(String k) => (data?['holidays'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
   Map? _leave(String k) => (data?['leaves'] as List?)?.cast<Map>().where((l) => (l['fromDate'] as String).substring(0, 10).compareTo(k) <= 0 && (l['toDate'] as String).substring(0, 10).compareTo(k) >= 0).firstOrNull;
+  List<Map> _events(String k) => ((data?['events'] as List?) ?? const []).cast<Map>().where((e) => (e['date'] as String).startsWith(k)).toList();
   String? _status(String k) => _rec(k)?['status'] ?? (_hol(k) != null ? 'HOLIDAY' : _leave(k) != null ? (_leave(k)!['kind'] == 'WFH' ? 'WFH' : 'LEAVE') : null);
 
   void shift(int n) {
@@ -79,31 +81,49 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 150),
                       decoration: BoxDecoration(
-                        color: s == null ? Colors.white : statusColor(s).withOpacity(.12),
+                        color: s == null ? (d.weekday == DateTime.sunday ? C.danger.withOpacity(.05) : Colors.white) : statusColor(s).withOpacity(.12),
                         border: Border.all(color: isSel ? C.primary : C.border, width: isSel ? 1.5 : 1),
                         borderRadius: r6,
                       ),
                       alignment: Alignment.center,
-                      child: Text('${d.day}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: s == null ? C.text : statusColor(s))),
+                      child: Stack(fit: StackFit.expand, children: [
+                        Center(child: Text('${d.day}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: s != null ? statusColor(s) : d.weekday == DateTime.sunday ? C.danger : C.text))),
+                        if (_events(_k(d)).isNotEmpty) Positioned(bottom: 3, left: 0, right: 0, child: Center(child: Container(width: 5, height: 5, decoration: const BoxDecoration(color: C.warning, shape: BoxShape.circle)))),
+                      ]),
                     ),
                   );
                 },
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(spacing: 6, runSpacing: 6, children: [for (final s in ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'WFH', 'HOLIDAY']) StatusBadge(s)]),
+            Wrap(spacing: 6, runSpacing: 6, children: [for (final s in ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'WFH', 'HOLIDAY']) StatusBadge(s),
+              const StatusBadge('ABSENT', label: 'Sunday'),
+              Row(mainAxisSize: MainAxisSize.min, children: [Container(width: 7, height: 7, decoration: const BoxDecoration(color: C.warning, shape: BoxShape.circle)), const SizedBox(width: 5), const Text('Event', style: TextStyle(fontSize: 12, color: C.muted))]),
+            ]),
           ])),
           SectionTitle(DateFormat('EEEE, d MMMM').format(sel)),
+          for (final e in _events(sk)) Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Box(child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(eventIcon(e['kind']), style: const TextStyle(fontSize: 22)),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(e['title'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                if ((e['note'] ?? '').toString().isNotEmpty) Text(e['note'], style: const TextStyle(color: C.muted, fontSize: 13)),
+              ])),
+            ])),
+          ),
+          if (_hol(sk) != null && st != 'HOLIDAY') Padding(padding: const EdgeInsets.only(bottom: 8), child: Box(child: Row(children: [const Text('🎊', style: TextStyle(fontSize: 22)), const SizedBox(width: 10), Expanded(child: Text('Holiday: ${_hol(sk)!['name']}', style: const TextStyle(fontWeight: FontWeight.w600)))]))),
           Box(child: st == null
-              ? const Text('No attendance recorded', style: TextStyle(color: C.muted))
+              ? Text(sel.weekday == DateTime.sunday ? 'Sunday: weekly off' : 'No attendance recorded', style: const TextStyle(color: C.muted))
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   StatusBadge(st),
                   const SizedBox(height: 8),
                   KV('Check-in', fmtT(r?['checkIn'])),
                   KV('Check-out', fmtT(r?['checkOut'])),
-                  KV('Total working hours', fmtMin(r?['workMinutes'])),
+                  KV('Total working hours', minH(r?['workMinutes'])),
                   KV('Break', fmtMin(r?['breakMinutes'])),
-                  KV('Late by', (r?['lateMinutes'] ?? 0) > 0 ? '${r!['lateMinutes']} min' : '–'),
+                  KV('Late by', minH(r?['lateMinutes'])),
                   KV('Verification', r?['verifyStatus'] == null ? '–' : statusLabel(r!['verifyStatus'])),
                   if (_hol(sk) != null) KV('Holiday', _hol(sk)!['name']),
                   if (_leave(sk) != null) KV(_leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),

@@ -1,3 +1,4 @@
+import 'hours.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -79,6 +80,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ])),
           const SizedBox(height: 12),
           Box(padding: EdgeInsets.zero, child: Column(children: [
+            _tile(Icons.timer_outlined, 'Hours worked', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HoursScreen()))),
+            const Divider(height: 1),
             _tile(Icons.event_available_outlined, 'Leave & balance', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaveScreen()))),
             const Divider(height: 1),
             _tile(Icons.business_center_outlined, 'Client visits', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisitsScreen()))),
@@ -274,10 +277,15 @@ class _LeaveScreenState extends State<LeaveScreen> {
     return [for (var d = a; !d.isAfter(b); d = d.add(const Duration(days: 1))) d.toIso8601String()];
   }
 
-  Widget _stat(String l, dynamic v, {Color? color}) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(l, style: const TextStyle(color: C.muted, fontSize: 12)),
-        Text(v is num ? _n(v) : '$v', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: color)),
-      ]));
+  Widget _tile(IconData i, String l, dynamic v, Color c) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: c.withOpacity(.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: c.withOpacity(.18))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Icon(i, size: 18, color: c),
+          Text(v is num ? _n(v) : '$v', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20, color: c)),
+          Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 11, height: 1.1)),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -294,15 +302,25 @@ class _LeaveScreenState extends State<LeaveScreen> {
           if (s != null) Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Leave ${s['year']}', style: const TextStyle(fontWeight: FontWeight.w600)),
             const Divider(height: 20),
-            Row(children: [_stat('Left this month', s['remainingThisMonth'], color: C.primary), _stat('Left this year', s['remainingYear'], color: C.primary)]),
-            const SizedBox(height: 12),
-            Row(children: [_stat('Yearly total', s['entitled'] ?? s['totalYearly']), _stat('Used', s['used'] ?? s['totalUsed']), _stat('Loss of pay', s['totalLop'], color: (s['totalLop'] as num) > 0 ? C.danger : null)]),
-            const SizedBox(height: 12),
-            Row(children: [
-              _stat('Work from home (month)', s['wfh'] == null ? (s['wfhDays'] ?? 0) : s['wfh']['limit'] == null ? '${s['wfh']['used']}' : '${s['wfh']['used']} / ${s['wfh']['limit']}', color: C.wfh),
-              _stat('Work from home (year)', s['wfh']?['year'] ?? s['wfhDays'] ?? 0),
-              _stat('Extra leave (paid)', s['extraPaid'] ?? 0),
-            ]),
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.15,
+              children: [
+                _tile(Icons.event_available, 'Left this month', s['remainingThisMonth'], C.primary),
+                _tile(Icons.savings_outlined, 'Left this year', s['remainingYear'], C.primary),
+                _tile(Icons.calendar_today_outlined, 'Yearly total', s['entitled'] ?? s['totalYearly'], C.dark),
+                _tile(Icons.check_circle_outline, 'Paid leave used', s['used'] ?? s['totalUsed'], C.leave),
+                _tile(Icons.add_task, 'Extra (paid)', s['extraPaid'] ?? 0, C.wfh),
+                _tile(Icons.money_off, 'Loss of pay', s['totalLop'] ?? 0, (s['totalLop'] as num? ?? 0) > 0 ? C.danger : C.muted),
+                _tile(Icons.celebration_outlined, 'Holidays', s['holidays'] ?? 0, C.holiday),
+                _tile(Icons.home_work_outlined, 'WFH this month', s['wfh'] == null ? (s['wfhDays'] ?? 0) : s['wfh']['limit'] == null ? '${s['wfh']['used']}' : '${s['wfh']['used']}/${s['wfh']['limit']}', C.wfh),
+                _tile(Icons.hourglass_empty, 'Waiting', s['pendingRequests'] ?? 0, C.warning),
+              ],
+            ),
             const SizedBox(height: 10),
             if (p != null) Text('${_n(p['yearly'])} days a year: ${_n(p['monthlyAccrual'])} added every month${p['monthlyLimit'] != null ? ', up to ${_n(p['monthlyLimit'])} usable in a month' : ''}${p['carryForward'] == true ? '. Unused days move to the next month' : '. Unused days lapse at month end'}.${(s['absentDays'] as num) > 0 ? ' Absent days: ${s['absentDays']} (${s['absentLop']} loss of pay).' : ''}', style: const TextStyle(color: C.muted, fontSize: 12)),
             if (s['months'] != null) TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: () => setState(() => showMonths = !showMonths), child: Text(showMonths ? 'Hide months' : 'Month by month')),

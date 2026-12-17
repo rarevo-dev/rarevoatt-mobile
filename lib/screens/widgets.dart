@@ -89,3 +89,11 @@ class DayStrip extends StatelessWidget {
 
   Widget _chip(IconData i, String t, Color c) => Row(mainAxisSize: MainAxisSize.min, children: [Icon(i, size: 15, color: c), const SizedBox(width: 4), Text(t, style: TextStyle(fontSize: 13, color: c, fontWeight: FontWeight.w500))]);
 }
+
+/// "445 min (7h 25m)"; under an hour just "45 min".
+String minH(dynamic v) {
+  final m = (v as num?)?.round() ?? 0;
+  if (m <= 0) return '–';
+  if (m < 60) return '$m min';
+  return '$m min (${m ~/ 60}h${m % 60 > 0 ? ' ${m % 60}m' : ''})';
+}

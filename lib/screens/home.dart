@@ -5,6 +5,7 @@ import '../services/outbox.dart';
 import '../services/web_push.dart';
 import '../theme.dart';
 import 'notifications.dart';
+import 'greeting.dart' show eventIcon;
 import 'widgets.dart';
 
 final tFmt = DateFormat('hh:mm a');
@@ -18,7 +19,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class HomeScreenState extends State<HomeScreen> {
-  Map? me, today, wfh;
+  Map? me, today, wfh, feed;
   List history = [];
   int unread = 0;
   String? error;
@@ -46,6 +47,7 @@ class HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       setState(() { me = r[0].$1; today = t; history = r[2].$1; wfh = ls.$1?['wfh']; error = offline ? 'No internet. Showing your last saved data.' : null; });
       if (!offline) {
+        Api.get('/events/feed').then((f) { if (mounted) setState(() => feed = f); }).catchError((_) {});
         final n = await Api.get('/notifications/unread-count');
         if (mounted) setState(() => unread = n['count']);
       }
@@ -97,7 +99,7 @@ class HomeScreenState extends State<HomeScreen> {
             Row(children: [
               _stat('Check-in', fmtT(rec?['checkIn'])),
               _stat('Check-out', fmtT(rec?['checkOut'])),
-              _stat('Worked', fmtMin(worked)),
+              _stat('Worked', minH(worked)),
             ]),
             if (day != null) ...[const SizedBox(height: 14), DayStrip(day)],
             if (today?['wfhToday'] == true || rec?['wfh'] == true) const Padding(padding: EdgeInsets.only(top: 10), child: Row(children: [Icon(Icons.home_outlined, size: 16, color: C.wfh), SizedBox(width: 6), Text('Work from home today: check in from home', style: TextStyle(color: C.wfh, fontSize: 13, fontWeight: FontWeight.w500))])),
@@ -118,6 +120,7 @@ class HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.only(top: 12),
             child: _shortcut(Icons.home_work_outlined, 'Work from home this month: ${wfh!['used']}${wfh!['limit'] != null ? ' / ${wfh!['limit']}' : ''}${(wfh!['pending'] ?? 0) > 0 ? ' (${wfh!['pending']} waiting)' : ''}', null),
           ),
+          ..._events(),
           SectionTitle('Recent attendance', trailing: TextButton(onPressed: () => widget.goTo(2), child: const Text('See all'))),
           Box(padding: EdgeInsets.zero, child: history.isEmpty
               ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No attendance yet', style: TextStyle(color: C.muted))))
@@ -133,6 +136,39 @@ class HomeScreenState extends State<HomeScreen> {
         ]),
       ),
     );
+  }
+
+  /// Today's holiday / celebrations and what is coming up, from the admin's events and holidays.
+  List<Widget> _events() {
+    final f = feed;
+    if (f == null) return const [];
+    final today = <Map>[
+      if (f['holiday'] != null) {'kind': 'HOLIDAY', 'title': f['holiday']['name'], 'note': 'Holiday today'},
+      for (final e in (f['events'] as List? ?? const [])) e as Map,
+    ];
+    final next = <Map>[
+      for (final h in (f['holidays'] as List? ?? const [])) {'kind': 'HOLIDAY', 'title': h['name'], 'date': h['date'], 'note': 'Holiday'},
+      for (final e in (f['upcoming'] as List? ?? const [])) e as Map,
+    ]..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+    if (today.isEmpty && next.isEmpty) return const [];
+    final df = DateFormat('EEE, d MMM');
+    Widget row(Map e, {bool now = false}) => ListTile(
+          dense: true,
+          leading: Container(
+            width: 40, height: 40, alignment: Alignment.center,
+            decoration: BoxDecoration(color: now ? const Color(0xFFFFF3DC) : C.light, borderRadius: BorderRadius.circular(10)),
+            child: Text(eventIcon(e['kind']), style: const TextStyle(fontSize: 20)),
+          ),
+          title: Text(e['title'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text([now ? 'Today' : df.format(DateTime.parse(e['date'])), if ((e['note'] ?? '').toString().isNotEmpty) e['note']].join('  ·  '), maxLines: 2, overflow: TextOverflow.ellipsis),
+        );
+    return [
+      const SectionTitle('Events & holidays'),
+      Box(padding: const EdgeInsets.symmetric(vertical: 4), child: Column(children: [
+        for (final e in today) row(e, now: true),
+        for (final e in next.take(5)) row(e),
+      ])),
+    ];
   }
 
   Widget _stat(String l, String v) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
