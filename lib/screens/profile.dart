@@ -1,3 +1,4 @@
+import '../services/day_state.dart';
 import 'hours.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -142,6 +143,8 @@ class _LeaveScreenState extends State<LeaveScreen> {
     String? type = kind == 'EXTRA' ? (sick?['id'] ?? first) : first;
     var dates = <DateTime>{};
     String? half; // FIRST | SECOND = half-day leave
+    final (morning, afternoon) = DayState.halves((await DayState.cached('/me/attendance/today'))?['shift']);
+    if (!mounted) return;
     final reason = TextEditingController();
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -174,10 +177,10 @@ class _LeaveScreenState extends State<LeaveScreen> {
             ],
             if (kind != 'WFH') ...[
               Wrap(spacing: 6, children: [
-                for (final (v, l) in const [(null, 'Full day'), ('FIRST', 'First half'), ('SECOND', 'Second half')])
+                for (final (v, l) in const [(null, 'Full day'), ('FIRST', 'Morning off'), ('SECOND', 'Afternoon off')])
                   ChoiceChip(label: Text(l), selected: half == v, onSelected: (_) => set(() => half = v), selectedColor: C.light, shape: const RoundedRectangleBorder(borderRadius: r6)),
               ]),
-              if (half != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Half-day leave counts as 0.5 day. You work the ${half == 'FIRST' ? 'second' : 'first'} half.', style: const TextStyle(color: C.muted, fontSize: 13))),
+              if (half != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Leave: ${half == 'FIRST' ? morning : afternoon}\nYou work: ${half == 'FIRST' ? afternoon : morning}\nCounts as 0.5 day. You can choose today too.', style: const TextStyle(color: C.muted, fontSize: 13))),
               const SizedBox(height: 10),
             ],
             OutlinedButton.icon(
@@ -361,7 +364,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name'], if (r['half'] != null) r['half'] == 'FIRST' ? 'first half' : 'second half'].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
+                Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name'], if (r['half'] != null) r['half'] == 'FIRST' ? 'morning off (½ day)' : 'afternoon off (½ day)'].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
                 StatusBadge(r['status'] == 'PENDING' ? 'LATE' : r['status'] == 'APPROVED' ? 'PRESENT' : r['status'] == 'CANCELLED' ? 'OUT' : 'ABSENT', label: statusLabel(r['status'])),
               ]),
               const SizedBox(height: 4),

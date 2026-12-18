@@ -41,6 +41,39 @@ class KV extends StatelessWidget {
       );
 }
 
+/// "1h 5m", "-1h 5m", "0h" for nothing.
+String hSigned(num m, {bool plus = false}) {
+  final a = m.abs().round();
+  return a == 0 ? '0h' : '${m < 0 ? '-' : plus ? '+' : ''}${a ~/ 60}h ${a % 60}m';
+}
+
+/// The employee's month in numbers, the same as in the admin's monthly report.
+class MonthTotals extends StatelessWidget {
+  final Map totals;
+  const MonthTotals(this.totals, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    num v(String k) => (totals[k] as num?) ?? 0;
+    Color sign(num n) => n < 0 ? C.danger : n > 0 ? C.primary : C.text;
+    Widget row(String l, String value, [Color c = C.text]) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: C.muted, fontSize: 13))), Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: c))]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${v('present')} present · ${v('absent')} absent · ${v('lateDays')} late · ${v('halfDays')} half day${v('halfDays') == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+      const SizedBox(height: 4),
+      row('Total hours', hSigned(v('scheduled'))),
+      row('Worked hours', hSigned(v('worked'))),
+      row('Remaining hours', hSigned(v('remaining')), v('remaining') > 0 ? C.danger : C.text),
+      row('Extra hours', hSigned(v('extra')), v('extra') > 0 ? C.primary : C.text),
+      if (v('extraPending') > 0) row('Extra waiting for approval', hSigned(v('extraPending')), C.warning),
+      row('Final hours', hSigned(v('balance'), plus: true), sign(v('balance'))),
+      row('Loss of pay', hSigned(v('lop')), v('lop') > 0 ? C.danger : C.text),
+      if (v('incomplete') > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${v('incomplete')} day${v('incomplete') == 1 ? '' : 's'} without a sure check-out not counted yet. Ask your admin to correct ${v('incomplete') == 1 ? 'it' : 'them'}.', style: const TextStyle(color: C.warning, fontSize: 12))),
+    ]);
+  }
+}
+
 /// The day in parts, e.g. 10:00 - 13:00 worked, 13:00 - 14:00 client visit, 14:00 - 18:00 LOP.
 class DayParts extends StatelessWidget {
   final List parts;

@@ -62,6 +62,13 @@ class DayState {
     return endMin > startMin ? m >= startMin - 120 && m < endMin : m >= startMin - 120;
   }
 
+  /// The two halves of the shift for half-day leave, e.g. ("10:00 AM – 2:00 PM", "2:00 PM – 6:00 PM").
+  static (String, String) halves(Map? shift) {
+    final s = _hm(shift?['startTime'] ?? '09:30'), e0 = _hm(shift?['endTime'] ?? '18:30'), e = e0 <= s ? e0 + 1440 : e0, mid = ((s + e) / 2).round();
+    String t(int m) => fmt(m % 1440);
+    return ('${t(s)} – ${t(mid)}', '${t(mid)} – ${t(e)}');
+  }
+
   static String fmt(int minutes) {
     final h = minutes ~/ 60, m = minutes % 60;
     return '${h % 12 == 0 ? 12 : h % 12}:${m.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';

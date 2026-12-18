@@ -16,6 +16,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime sel = DateTime.now();
   Map? data;
+  Map? report; // the month in numbers, from the server's monthly report
 
   @override
   void initState() {
@@ -24,21 +25,26 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> load() async {
-    try {
-      final d = await Api.get('/me/attendance/calendar', {'month': DateFormat('yyyy-MM').format(month)});
-      if (mounted) setState(() => data = d);
-    } catch (_) {}
+    final ym = DateFormat('yyyy-MM').format(month);
+    Future<void> get(String path, void Function(Map?) use) async {
+      try {
+        final d = await Api.get(path, {'month': ym});
+        if (mounted && ym == DateFormat('yyyy-MM').format(month)) setState(() => use(d as Map?)); // not an older month's late answer
+      } catch (_) {}
+    }
+    await Future.wait([get('/me/attendance/calendar', (d) => data = d), get('/me/attendance/month', (d) => report = d)]);
   }
 
   String _k(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
   Map? _rec(String k) => (data?['records'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
+  Map? _day(String k) => (report?['days'] as List?)?.cast<Map>().where((d) => d['date'] == k && d['state'] == 'DONE' && ((d['checkIn'] != null) || (d['worked'] as num) > 0)).firstOrNull;
   Map? _hol(String k) => (data?['holidays'] as List?)?.cast<Map>().where((r) => (r['date'] as String).startsWith(k)).firstOrNull;
   Map? _leave(String k) => (data?['leaves'] as List?)?.cast<Map>().where((l) => (l['fromDate'] as String).substring(0, 10).compareTo(k) <= 0 && (l['toDate'] as String).substring(0, 10).compareTo(k) >= 0).firstOrNull;
   List<Map> _events(String k) => ((data?['events'] as List?) ?? const []).cast<Map>().where((e) => (e['date'] as String).startsWith(k)).toList();
   String? _status(String k) => _rec(k)?['status'] ?? (_hol(k) != null ? 'HOLIDAY' : _leave(k) != null ? (_leave(k)!['kind'] == 'WFH' ? 'WFH' : 'LEAVE') : null);
 
   void shift(int n) {
-    setState(() { month = DateTime(month.year, month.month + n); data = null; });
+    setState(() { month = DateTime(month.year, month.month + n); data = null; report = null; });
     load();
   }
 
@@ -101,6 +107,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
               Row(mainAxisSize: MainAxisSize.min, children: [Container(width: 7, height: 7, decoration: const BoxDecoration(color: C.warning, shape: BoxShape.circle)), const SizedBox(width: 5), const Text('Event', style: TextStyle(fontSize: 12, color: C.muted))]),
             ]),
           ])),
+          if (report?['totals'] != null) ...[
+            SectionTitle('${DateFormat('MMMM').format(month)} in numbers'),
+            Box(child: MonthTotals(report!['totals'] as Map)),
+          ],
           SectionTitle(DateFormat('EEEE, d MMMM').format(sel)),
           for (final e in _events(sk)) Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -123,15 +133,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   KV('Check-out', fmtT(r?['checkOut'])),
                   KV('Total working hours', minH(r?['workMinutes'])),
                   KV('Break', fmtMin(r?['breakMinutes'])),
-                  KV('Late by', minH(r?['lateMinutes'])),
-                  if ((r?['lateMinutes'] ?? 0) > 0 && r?['checkOut'] != null) ...[
-                    KV('Late time made up', minH(r?['lateMadeUp'])),
-                    KV('Late time remaining', minH(r?['lateRemaining'])),
-                  ],
+                  if (_day(sk) case final d?) ...[
+                    KV('Required hours', hSigned(d['scheduled'])),
+                    KV('Late at arrival', hSigned(d['late'])),
+                    KV('Remaining hours', hSigned(d['remaining'])),
+                    KV('Extra hours', '${hSigned(d['extra'])}${(d['extraPending'] as num) > 0 ? ' (${hSigned(d['extraPending'])} waiting)' : ''}'),
+                    KV('Balance', hSigned(d['balance'], plus: true)),
+                    if ((d['lop'] as num) > 0) KV('Loss of pay', hSigned(d['lop'])),
+                  ] else KV('Late by', minH(r?['lateMinutes'])),
                   KV('Verification', r?['verifyStatus'] == null ? '–' : statusLabel(r!['verifyStatus'])),
                   if (_hol(sk) != null) KV('Holiday', _hol(sk)!['name']),
                   if (((r?['parts'] as List?) ?? const []).isNotEmpty) DayParts(r!['parts'] as List),
-                  if (_leave(sk) != null) KV(_leave(sk)!['half'] != null ? 'Half-day leave (${_leave(sk)!['half'] == 'FIRST' ? 'first' : 'second'} half)' : _leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
+                  if (_leave(sk) != null) KV(_leave(sk)!['half'] != null ? 'Half-day leave (${_leave(sk)!['half'] == 'FIRST' ? 'morning' : 'afternoon'})' : _leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
                 ])),
         ]),
       ),
