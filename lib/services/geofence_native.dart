@@ -37,7 +37,7 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
 
   if (params.event == GeofenceEvent.enter) {
     if (st.checkedIn) {
-      await _zone(now, lat, lng);
+      await _zoneOnReturn(lat, lng);
       return;
     }
     final firstToday = prefs.getString('lastArrivalPrompt') != today;
@@ -81,6 +81,23 @@ void heartbeatDispatcher() {
   });
 }
 
+/// Back at the office after check-in. The OS reports this up to ~100 m before the exact office area, so the first fix is
+/// often still outside: look again every 20 s (up to 5 times) until inside, then report once. Never inside = report the
+/// last fix; the 15 min background check follows.
+Future<void> _zoneOnReturn(double? lat, double? lng) async {
+  final o = (await DayState.load()).office;
+  for (var i = 0; i < 5; i++) {
+    final f = await _freshFix();
+    if (f != null) {
+      lat = f.latitude;
+      lng = f.longitude;
+      if (!hasZone(o) || outsideBy(o!, f.latitude, f.longitude) <= 15) break;
+    }
+    if (i < 4) await Future.delayed(const Duration(seconds: 20));
+  }
+  await _zone(DateTime.now(), lat, lng, fix: false);
+}
+
 /// A fresh GPS fix from the foreground tracking (no second fix needed).
 Future<void> reportZoneFix(DateTime at, double lat, double lng) => _zone(at, lat, lng, fix: false);
 
@@ -103,8 +120,8 @@ Future<void> _zone(DateTime at, double? lat, double? lng, {bool fix = true}) asy
     final action = r is Map ? r['action'] : null;
     await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
     switch (action) {
-      case 'break_start': await Notify.show(2, 'Break started at $t', 'You left the office. Time away counts as a break (or client visit) until you are back.'); break;
-      case 'break_end': await Notify.show(2, 'Welcome back', 'Your break ended at $t.'); break;
+      case 'break_start': await Notify.show(2, 'Left the office at $t', 'Coming back checks you in again automatically.'); break;
+      case 'break_end': await Notify.show(2, 'Checked in again at $t', 'Welcome back. No fingerprint needed.'); break;
       case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
       case 'extra_start': await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
       case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;

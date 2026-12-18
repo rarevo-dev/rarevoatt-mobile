@@ -124,6 +124,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   KV('Total working hours', minH(r?['workMinutes'])),
                   KV('Break', fmtMin(r?['breakMinutes'])),
                   KV('Late by', minH(r?['lateMinutes'])),
+                  if ((r?['lateMinutes'] ?? 0) > 0 && r?['checkOut'] != null) ...[
+                    KV('Late time made up', minH(r?['lateMadeUp'])),
+                    KV('Late time remaining', minH(r?['lateRemaining'])),
+                  ],
                   KV('Verification', r?['verifyStatus'] == null ? '–' : statusLabel(r!['verifyStatus'])),
                   if (_hol(sk) != null) KV('Holiday', _hol(sk)!['name']),
                   if (_leave(sk) != null) KV(_leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
