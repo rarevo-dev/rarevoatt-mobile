@@ -80,14 +80,26 @@ void heartbeatDispatcher() {
       await prefs.reload();
       final st = await DayState.load();
       final now = DateTime.now();
+      await _checkLocationOn(prefs, st, now);
       if (st.checkedIn) {
         await _zone(now, null, null);
       } else {
         await Outbox.flush();
         final o = st.office;
-        if (hasZone(o) && st.mayArrive(now) && prefs.getString('lastArrivalPrompt') != now.toIso8601String().substring(0, 10)) {
+        // Not asked yet today, or asked but not confirmed: ask again (4 times at most).
+        final today = now.toIso8601String().substring(0, 10);
+        final asked = prefs.getString('lastArrivalPrompt') == today, n = prefs.getString('promptDay') == today ? prefs.getInt('promptCount') ?? 0 : 0;
+        if (hasZone(o) && st.mayArrive(now) && n < 4) {
           final f = await _freshFix();
-          if (f != null && insideOffice(o!, f.latitude, f.longitude, f.accuracy) == true) await _arrived(prefs, st, now, f.latitude, f.longitude);
+          if (f != null && !f.isMocked && insideOffice(o!, f.latitude, f.longitude, f.accuracy) == true) {
+            await prefs.setString('promptDay', today);
+            await prefs.setInt('promptCount', n + 1);
+            if (!asked) {
+              await _arrived(prefs, st, now, f.latitude, f.longitude);
+            } else {
+              await Notify.popup(1, 'You are not checked in yet', 'Confirm with fingerprint, face or selfie. Your arrival time is saved.', payload: 'arrived');
+            }
+          }
         }
       }
     } catch (e) {
@@ -97,28 +109,44 @@ void heartbeatDispatcher() {
   });
 }
 
+/// Working hours and the phone's location is off or not allowed all the time: tell the employee and the admin, once a day.
+Future<void> _checkLocationOn(SharedPreferences prefs, DayState st, DateTime now) async {
+  if (!(st.checkedIn && !st.checkedOut) && !st.mayArrive(now)) return;
+  final today = now.toIso8601String().substring(0, 10);
+  if (prefs.getString('locationWarned') == today) return;
+  final issue = !await Geolocator.isLocationServiceEnabled() ? 'GPS_OFF' : !await Permission.locationAlways.isGranted ? 'PERMISSION' : null;
+  if (issue == null) return;
+  await prefs.setString('locationWarned', today);
+  await Notify.show(6, issue == 'GPS_OFF' ? 'Turn on location' : 'Allow location all the time', 'RarevoAtt cannot record when you reach or leave the office. Open the app to fix it.');
+  await Api.locationProblem(issue).catchError((_) => null);
+}
+
 /// Back at the office after check-in. The OS reports this up to ~100 m before the exact office area, so the first fix is
 /// often still outside: look again every 20 s (up to 5 times) until inside, then report once. Never inside = report the
 /// last fix; the 15 min background check follows.
 Future<void> _zoneOnReturn(double? lat, double? lng) async {
   final o = (await DayState.load()).office;
+  Position? at;
   for (var i = 0; i < 5; i++) {
     final f = await _freshFix();
     if (f != null) {
+      at = f;
       lat = f.latitude;
       lng = f.longitude;
       if (!hasZone(o) || outsideBy(o!, f.latitude, f.longitude) <= 15) break;
     }
     if (i < 4) await Future.delayed(const Duration(seconds: 20));
   }
-  await _zone(DateTime.now(), lat, lng, fix: false);
+  await _zone(DateTime.now(), lat, lng, fix: false, from: at);
 }
 
-/// A fresh GPS fix from the foreground tracking (no second fix needed).
-Future<void> reportZoneFix(DateTime at, double lat, double lng) => _zone(at, lat, lng, fix: false);
+/// A fresh GPS fix from the foreground tracking (no second fix needed). Returns what the server did with it.
+Future<String?> reportZoneFix(DateTime at, Position p) => _zone(at, p.latitude, p.longitude, fix: false, from: p, wait: false);
 
 /// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
-Future<void> _zone(DateTime at, double? lat, double? lng, {bool fix = true}) async {
+/// [from]: the fix the position came from. [wait]: stay and report again while the server is still confirming.
+Future<String?> _zone(DateTime at, double? lat, double? lng, {bool fix = true, Position? from, bool wait = true}) async {
+  String? action;
   if (fix) {
     // OS geofences are coarse: confirm with a fresh GPS fix. One bad fix (common indoors) must not look like leaving:
     // look a second time, and if it still can't tell, report nothing now (or the position the OS gave).
@@ -126,37 +154,51 @@ Future<void> _zone(DateTime at, double? lat, double? lng, {bool fix = true}) asy
     bool unsure(Position p) => hasZone(o) && outsideBy(o!, p.latitude, p.longitude) > 30 && insideOffice(o, p.latitude, p.longitude, p.accuracy) == null;
     var f = await _freshFix();
     if (f != null && unsure(f)) f = await _freshFix();
-    if (f != null && !unsure(f)) { lat = f.latitude; lng = f.longitude; }
+    if (f != null && !unsure(f)) { lat = f.latitude; lng = f.longitude; from = f; }
   }
-  if (lat == null || lng == null) return;
+  if (lat == null || lng == null) return null;
   final st = await DayState.load();
   final o = st.office;
   final t = DayState.fmt(at.hour * 60 + at.minute);
   final out = hasZone(o) ? outsideBy(o!, lat, lng) : null;
   try {
-    if (await Api.token() == null) return;
+    if (await Api.token() == null) return null;
     await Outbox.flush();
     if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-    final r = await Api.zone(lat: lat, lng: lng, at: at, bssid: (await OfficeWifi.read()).bssid);
-    final action = r is Map ? r['action'] : null;
+    var r = await Api.zone(lat: lat, lng: lng, at: at, bssid: (await OfficeWifi.read()).bssid, accuracy: from?.accuracy, mocked: from?.isMocked ?? false);
+    // Just outside (or just back): the server waits a few minutes before it counts. Keep looking meanwhile; if Android
+    // stops this, the server decides by itself.
+    for (var i = 0; wait && i < 5 && r is Map && '${r['action']}'.startsWith('confirming'); i++) {
+      await Future.delayed(const Duration(seconds: 50));
+      final f = await _freshFix();
+      if (f == null) continue;
+      r = await Api.zone(lat: f.latitude, lng: f.longitude, bssid: (await OfficeWifi.read()).bssid, accuracy: f.accuracy, mocked: f.isMocked);
+    }
+    action = r is Map ? r['action'] : null;
+    final confirm = r is Map && r['verifyReturn'] == true;
     await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
     switch (action) {
       case 'break_start': await Notify.show(2, 'Left the office at $t', 'Coming back checks you in again automatically.'); break;
-      case 'break_end': await Notify.show(2, 'Checked in again at $t', 'Welcome back. No fingerprint needed.'); break;
+      case 'break_end': if (!confirm) await Notify.show(2, 'Checked in again at $t', 'Welcome back.'); break;
       case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
-      case 'extra_start': await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
+      case 'extra_start': if (!confirm) await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
       case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;
+    }
+    if (confirm) {
+      await Notify.popup(5, 'You are back at $t', 'Confirm with fingerprint, face or selfie. Your time is already counting.', payload: 'return');
+      IsolateNameServer.lookupPortByName(uiPortName)?.send('return');
     }
   } on OfflineException {
     // Only clear changes are kept for later (GPS drift near the edge is ignored).
     if (out == null || out <= 15 || out > 30) {
-      await Outbox.addZone(at: at, lat: lat, lng: lng);
+      await Outbox.addZone(at: at, lat: lat, lng: lng, accuracy: from?.accuracy, mocked: from?.isMocked ?? false);
       if (out != null && out > 30 && !st.checkedOut) await Notify.show(2, 'Left the office at $t', 'No internet. Saved on your phone and sent later.');
     }
   } catch (e) {
     debugPrint('Zone report failed: $e');
   }
   await Reminders.sync();
+  return action;
 }
 
 Future<Position?> _freshFix() async {

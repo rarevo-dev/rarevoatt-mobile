@@ -60,11 +60,15 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       final p = await SharedPreferences.getInstance();
       final a = DateTime.tryParse(p.getString('arrivedAt') ?? '');
       // Saved data from an earlier day says nothing about today.
-      final stale = cached && d['record'] != null && !(d['record']['date'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10));
-      if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
+      final stale = cached && d['record'] != null && !(d['record']['date'] as String).startsWith(DayState.workKey(DateTime.now(), d['shift']));
+      if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null, 'sessions': null, 'returnToConfirm': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
       await checkWifi(); // after GPS, so the server can remember this WiFi if the phone is inside the office area
       Tracking.sync(); // Android: location while checked in (stops after check-out)
+      if (data?['returnToConfirm'] != null && data!['returnToConfirm'] != _askedReturn) {
+        confirmReturn();
+        return;
+      }
       // Auto prompt when the app opens and the employee is not checked in yet:
       // at the office (GPS or office WiFi), opened by the "joined office WiFi" shortcut, or special access in shift time.
       final atOffice = onWifi || (distance != null && distance! <= 0);
@@ -74,6 +78,36 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         prompt('CHECK_IN', reason: !atOffice && anywhere ? 'shift_start' : 'arrived');
       }
     } catch (_) {}
+  }
+
+  static String? _askedReturn; // asked by itself once for each return; the button stays
+
+  /// Came back to the office and checked in again by itself: confirm with fingerprint / face / selfie.
+  /// The time counts already; not confirming only shows up at the admin.
+  Future<void> confirmReturn() async {
+    if (busy || _prompting) return;
+    if (data?['returnToConfirm'] == null) {
+      final (d, _) = await Api.getCached('/me/attendance/today').catchError((_) => (data, true));
+      if (!mounted) return;
+      setState(() => data = d);
+    }
+    final since = data?['returnToConfirm'] as String?;
+    if (since == null) return;
+    _askedReturn = since;
+    setState(() { busy = true; step = 'Confirm you are back…'; });
+    try {
+      final who = await _identify('RETURN');
+      if (who == null) return;
+      await Api.verifyReturn(photo: who.photo, webauthn: who.webauthn);
+      if (!mounted) return;
+      toast(context, 'Confirmed. Welcome back!');
+      await Api.getCached('/me/attendance/today').then((v) { if (mounted) setState(() => data = v.$1); }).catchError((_) {});
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() { busy = false; step = ''; });
+    }
   }
 
   Map? get rec => data?['record'];
@@ -110,10 +144,10 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     try {
       await Outbox.flush(); // older offline items must reach the server first
       if ((await Outbox.items()).isNotEmpty) throw OfflineException();
-      await Api.punch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn);
+      await Api.punch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn, accuracy: pos?.accuracy, mocked: pos?.isMocked ?? false);
       return false;
     } on OfflineException {
-      await Outbox.addPunch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn);
+      await Outbox.addPunch(type: type, lat: pos?.latitude, lng: pos?.longitude, ssid: wifi.ssid, bssid: wifi.bssid, photo: photo, method: method, webauthn: webauthn, accuracy: pos?.accuracy, mocked: pos?.isMocked ?? false);
       return true;
     }
   }
@@ -260,47 +294,14 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       Uint8List? photo;
       String? webauthn;
       String? method;
-      final vm = (data?['shift']?['verifyMethod'] ?? 'EITHER') as String;
       final needVerify = type == 'CHECK_IN' || type == 'EXTRA_IN' || (type == 'CHECK_OUT' && data?['shift']?['checkoutSelfie'] == true);
       if (needVerify) {
-        final canBio = await Verify.biometricAvailable();
-        String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
-        if (type == 'CHECK_IN') { verifying = true; _presence('VERIFYING', method: choice); }
-        if (choice == null) {
-          choice = canBio ? await _chooseMethod(type) : 'selfie';
-          if (choice == null) return;
-          if (type == 'CHECK_IN') _presence('VERIFYING', method: choice);
-        }
-        if (choice == 'biometric') {
-          if (!canBio) { toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true); if (vm == 'BIOMETRIC') return; choice = 'selfie'; if (type == 'CHECK_IN') _presence('VERIFYING', method: choice); }
-          else {
-            setState(() => step = 'Confirm with fingerprint or face…');
-            String? proof;
-            try {
-              proof = await Verify.biometric(type == 'CHECK_IN' ? 'Confirm your check-in' : type == 'EXTRA_IN' ? 'Confirm additional hours' : 'Confirm your check-out');
-            } on OfflineException {
-              // Web app passkeys are checked by the server; with no internet use a selfie instead.
-              if (vm == 'BIOMETRIC') { toast(context, 'No internet. Face ID check-in needs internet; try again when online.', error: true); return; }
-              toast(context, 'No internet for Face ID. Take a selfie instead.');
-              choice = 'selfie';
-            } catch (_) {
-              proof = null;
-            }
-            if (choice == 'biometric') {
-              if (proof == null) { toast(context, 'Not confirmed', error: true); return; }
-              method = 'biometric';
-              if (proof.isNotEmpty) webauthn = proof;
-            }
-          }
-        }
-        if (choice == 'selfie') {
-          if (!isWeb && !(await Permission.camera.request()).isGranted) { toast(context, 'Camera permission is needed for the attendance selfie', error: true); return; }
-          setState(() => step = 'Take a selfie…');
-          final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
-          if (x == null) { toast(context, 'Selfie cancelled'); return; }
-          photo = await x.readAsBytes();
-          method = 'selfie';
-        }
+        verifying = type == 'CHECK_IN';
+        final who = await _identify(type);
+        if (who == null) return;
+        photo = who.photo;
+        webauthn = who.webauthn;
+        method = who.method;
       } else if (type == 'CHECK_OUT') {
         final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
               shape: const RoundedRectangleBorder(borderRadius: r6),
@@ -331,13 +332,58 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
+  /// Fingerprint / face or selfie, as the shift asks. Null = not confirmed (the reason was shown).
+  Future<({Uint8List? photo, String method, String? webauthn})?> _identify(String type) async {
+    final vm = (data?['shift']?['verifyMethod'] ?? 'EITHER') as String;
+    void status(String? m) { if (type == 'CHECK_IN') _presence('VERIFYING', method: m); } // live for the admin
+    final canBio = await Verify.biometricAvailable();
+    if (!mounted) return null;
+    String? choice = vm == 'SELFIE' ? 'selfie' : vm == 'BIOMETRIC' ? 'biometric' : null;
+    status(choice);
+    if (choice == null) {
+      choice = canBio ? await _chooseMethod(type) : 'selfie';
+      if (choice == null || !mounted) return null;
+      status(choice);
+    }
+    if (choice == 'biometric' && !canBio) {
+      toast(context, 'This phone has no fingerprint or face unlock set up. Use a selfie instead.', error: true);
+      if (vm == 'BIOMETRIC') return null;
+      choice = 'selfie';
+      status(choice);
+    }
+    if (choice == 'biometric') {
+      setState(() => step = 'Confirm with fingerprint or face…');
+      String? proof;
+      try {
+        proof = await Verify.biometric(switch (type) { 'CHECK_IN' => 'Confirm your check-in', 'EXTRA_IN' => 'Confirm additional hours', 'RETURN' => 'Confirm you are back', _ => 'Confirm your check-out' });
+      } on OfflineException {
+        // Web app passkeys are checked by the server; with no internet use a selfie instead.
+        if (!mounted) return null;
+        if (vm == 'BIOMETRIC') { toast(context, 'No internet. Face ID needs internet; try again when online.', error: true); return null; }
+        toast(context, 'No internet for Face ID. Take a selfie instead.');
+        choice = 'selfie';
+      } catch (_) {}
+      if (!mounted) return null;
+      if (choice == 'biometric') {
+        if (proof == null) { toast(context, 'Not confirmed', error: true); return null; }
+        return (photo: null, method: 'biometric', webauthn: proof.isEmpty ? null : proof);
+      }
+    }
+    if (!isWeb && !(await Permission.camera.request()).isGranted) { if (mounted) toast(context, 'Camera permission is needed for the attendance selfie', error: true); return null; }
+    if (!mounted) return null;
+    setState(() => step = 'Take a selfie…');
+    final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
+    if (x == null) { if (mounted) toast(context, 'Selfie cancelled'); return null; }
+    return (photo: await x.readAsBytes(), method: 'selfie', webauthn: null);
+  }
+
   Future<String?> _chooseMethod(String type) => showModalBottomSheet<String>(
         context: context,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
         builder: (ctx) => SafeArea(child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(type == 'CHECK_IN' ? 'Confirm check-in' : type == 'EXTRA_IN' ? 'Confirm additional hours' : 'Confirm check-out', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            Text(type == 'CHECK_IN' ? 'Confirm check-in' : type == 'RETURN' ? 'Confirm you are back' : type == 'EXTRA_IN' ? 'Confirm additional hours' : 'Confirm check-out', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             const Text('Choose how to verify it is you', style: TextStyle(color: C.muted)),
             const SizedBox(height: 14),
@@ -391,6 +437,15 @@ class AttendanceScreenState extends State<AttendanceScreen> {
                 ]),
               ),
             ),
+          ),
+          if (data?['returnToConfirm'] != null) Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Box(child: Row(children: [
+              const Icon(Icons.fingerprint, color: C.warning),
+              const SizedBox(width: 10),
+              Expanded(child: Text('You came back at ${fmtT(data!['returnToConfirm'])}. Please confirm it is you. Your time is already counting.', style: const TextStyle(fontSize: 13))),
+              TextButton(onPressed: busy ? null : confirmReturn, child: const Text('Confirm')),
+            ])),
           ),
           Box(child: Column(children: [
             AnimatedSwitcher(
@@ -455,8 +510,13 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             if (wfh) KV('Today', 'Work from home'),
             if ((rec?['visitMinutes'] ?? 0) > 0) KV('Client visit', minH(rec!['visitMinutes'])),
             if ((rec?['extraMinutes'] ?? 0) > 0) KV('Extra hours', minH(rec!['extraMinutes'])),
+            if (data?['overtime']?['status'] != null) KV('Beyond full day', '${minH(data!['overtime']['minutes'])} (${switch (data!['overtime']['status']) { 'PENDING' => 'waiting for approval', 'APPROVED' => 'approved', _ => 'not approved' }})'),
             KV('Shift', data?['shift'] == null ? '–' : '${data!['shift']['startTime']} – ${data!['shift']['endTime']}'),
           ])),
+          if (((data?['sessions'] as List?) ?? const []).isNotEmpty) ...[
+            const SectionTitle('Sessions today'),
+            Box(padding: EdgeInsets.zero, child: Column(children: [for (final x in (data!['sessions'] as List)) SessionTile(x)])),
+          ],
           if (((day?['exits'] as List?) ?? const []).isNotEmpty) ...[
             const SectionTitle('Out of the office'),
             Box(padding: EdgeInsets.zero, child: Column(children: [
@@ -479,11 +539,34 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             ])),
           ],
           const SizedBox(height: 10),
-          Text('Leaving the office during your shift starts a break automatically (or client visit time if you asked for one). Your allowed break is ${data?['rules']?['breakMinutes'] ?? 60} min a day${data?['rules']?['breakPaid'] == false ? ' (not counted as work)' : ''}; steps out shorter than ${data?['rules']?['exitGraceMinutes'] ?? 15} min are ignored. Leaving after your shift checks you out. Coming back after check-out counts as extra hours.', style: const TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
+          Text('Leaving the office checks you out, coming back checks you in again and asks for your fingerprint, face or a selfie. Approved client visits count as work. Steps out shorter than ${data?['rules']?['exitGraceMinutes'] ?? 15} min are ignored. Your allowed break is ${data?['rules']?['breakMinutes'] ?? 60} min a day${data?['rules']?['breakPaid'] == false ? ' (not counted as work)' : ''}. Your shift completes by itself at its end time; time you stay longer is counted until you leave.', style: const TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
           const SizedBox(height: 6),
           const Text('Arrival is detected automatically when you reach the office. Your arrival time is saved and you confirm with fingerprint, face or a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
       ),
+    );
+  }
+}
+
+/// One separate working session of the day: normal, client visit or additional time.
+class SessionTile extends StatelessWidget {
+  final Map s;
+  const SessionTile(this.s, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon, color) = switch (s['type']) {
+      'VISIT' => ('Client visit', Icons.business_center_outlined, const Color(0xFF2F7FC1)),
+      'ADDITIONAL' => ('Additional time', Icons.more_time, C.warning),
+      _ => ('Working', Icons.work_outline, C.primary),
+    };
+    final open = s['status'] == 'OPEN';
+    final notes = [label, if (s['verify'] == 'UNVERIFIED') 'not confirmed' else if (s['automatic'] == true && s['type'] != 'VISIT') 'checked in automatically', if (open) 'now'];
+    return ListTile(
+      dense: true,
+      leading: Icon(icon, size: 18, color: color),
+      title: Text('${fmtT(s['in'])} – ${open ? 'now' : fmtT(s['out'])}'),
+      subtitle: Text(notes.where((x) => x != 'now').join(' · ')),
+      trailing: Text(hText((s['minutes'] as num).round()), style: const TextStyle(fontWeight: FontWeight.w600)),
     );
   }
 }

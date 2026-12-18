@@ -13,6 +13,13 @@ class DayState {
 
   static String get todayKey => DateTime.now().toIso8601String().substring(0, 10);
 
+  /// The working day [now] belongs to (yyyy-MM-dd). A night shift goes on after midnight: those hours are still yesterday.
+  static String workKey(DateTime now, Map? shift) {
+    final s = _hm(shift?['startTime'] ?? '09:30'), e = _hm(shift?['endTime'] ?? '18:30'), m = now.hour * 60 + now.minute;
+    final day = e <= s && m < e + (s - e) / 2 ? DateTime(now.year, now.month, now.day - 1) : now;
+    return day.toIso8601String().substring(0, 10);
+  }
+
   static Future<Map?> cached(String path) async {
     final p = await SharedPreferences.getInstance();
     await p.reload();
@@ -23,7 +30,7 @@ class DayState {
   static Future<DayState> load() async {
     final t = await cached('/me/attendance/today');
     final rec = t?['record'];
-    final isToday = rec != null && (rec['date'] as String? ?? '').startsWith(todayKey);
+    final isToday = rec != null && (rec['date'] as String? ?? '').startsWith(workKey(DateTime.now(), t?['shift']));
     final pending = await Outbox.pendingPunchesToday();
     return DayState(
       t?['office'],

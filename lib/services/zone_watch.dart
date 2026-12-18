@@ -90,14 +90,21 @@ class ZoneWatch {
     final now = DateTime.now();
     try {
       await Outbox.flush();
-      final r = await Api.zone(lat: p.latitude, lng: p.longitude, bssid: (await OfficeWifi.read()).bssid);
+      final r = await Api.zone(lat: p.latitude, lng: p.longitude, bssid: (await OfficeWifi.read()).bssid, accuracy: p.accuracy, mocked: p.isMocked);
       final action = r is Map ? r['action'] : null;
+      if ('$action'.startsWith('confirming')) {
+        // Not decided yet: look again in a minute.
+        _inside = was;
+        _lastReport = null;
+        Timer(const Duration(minutes: 1), () { if (_sub != null) _now(); });
+        return;
+      }
       if (action != null && action != 'none' && action != 'presence') {
         await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
         Outbox.synced.value++; // screens reload
       }
     } on OfflineException {
-      if (changed) await Outbox.addZone(at: now, lat: p.latitude, lng: p.longitude);
+      if (changed) await Outbox.addZone(at: now, lat: p.latitude, lng: p.longitude, accuracy: p.accuracy, mocked: p.isMocked);
     } catch (_) {}
   }
 }

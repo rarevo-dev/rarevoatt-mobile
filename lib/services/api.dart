@@ -126,6 +126,8 @@ class Api {
     String? clientId,
     DateTime? capturedAt,
     String? webauthn,
+    double? accuracy,
+    bool mocked = false,
   }) =>
       _net(() async {
         final req = http.MultipartRequest('POST', _u('/me/attendance/punch'))
@@ -136,6 +138,8 @@ class Api {
             if (lng != null) 'longitude': '$lng',
             if (ssid != null) 'ssid': ssid,
             if (bssid != null) 'bssid': bssid,
+            if (accuracy != null) 'accuracyM': '$accuracy',
+            if (mocked) 'mocked': 'true',
             'source': source,
             'clientId': clientId ?? const Uuid().v4(),
             if (method != null) 'method': method,
@@ -153,7 +157,9 @@ class Api {
 
   /// After check-in: where the phone is. The server turns leaving / coming back into breaks, check-out and extra hours.
   /// Returns e.g. {action: break_start | break_end | checked_out | extra_start | extra_end | none}.
-  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId, String? bssid}) => post('/me/attendance/zone', {
+  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId, String? bssid, double? accuracy, bool mocked = false}) => post('/me/attendance/zone', {
+        if (accuracy != null) 'accuracyM': accuracy,
+        if (mocked) 'mocked': true, // a fake-location app is on
         'latitude': lat,
         'longitude': lng,
         'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
@@ -162,6 +168,18 @@ class Api {
         if (offline) 'offline': true,
         if (bssid != null) 'bssid': bssid, // office WiFi router: the server keeps the phone "inside" while on it
       });
+
+  /// Confirms "you are back" after an automatic check-in on return.
+  static Future<dynamic> verifyReturn({Uint8List? photo, String? webauthn}) => _net(() async {
+        final req = http.MultipartRequest('POST', _u('/me/attendance/verify-return'))
+          ..headers.addAll(await _headers(json: false))
+          ..fields.addAll({if (photo == null) 'method': 'biometric', if (webauthn != null) 'webauthn': webauthn});
+        if (photo != null) req.files.add(http.MultipartFile.fromBytes('photo', photo, filename: 'selfie.jpg', contentType: MediaType('image', 'jpeg')));
+        return _handle(await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 60))));
+      });
+
+  /// Location is off (GPS_OFF) or not allowed all the time (PERMISSION): the admin sees it.
+  static Future<dynamic> locationProblem(String issue) => post('/me/attendance/location-problem', {'issue': issue});
 
   /// Tells the server where the employee is before check-in: ARRIVED, VERIFYING, CANCELLED or LEFT.
   static Future<dynamic> presence(String stage, {DateTime? at, double? lat, double? lng, String? method, bool offline = false}) => post('/me/attendance/presence', {

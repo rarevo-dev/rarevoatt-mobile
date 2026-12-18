@@ -42,6 +42,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         Notify.cancel(1);
         Notify.openPayload.value = 'arrived';
       }
+      if (m == 'return' && _visible && mounted) {
+        Notify.cancel(5);
+        Notify.openPayload.value = 'return';
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _onPayload();
@@ -79,6 +83,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (p == null) return;
     Notify.openPayload.value = null;
     setState(() => tab = 1);
+    if (p == 'return' || p == 'verify_return') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => attKey.currentState?.confirmReturn());
+      return;
+    }
     // 'arrived' (reached the office), 'shift_start' (shift reminder), 'checkin' (older app), 'checkout'.
     WidgetsBinding.instance.addPostFrameCallback((_) => attKey.currentState?.prompt(p == 'checkout' ? 'CHECK_OUT' : 'CHECK_IN', reason: p));
   }

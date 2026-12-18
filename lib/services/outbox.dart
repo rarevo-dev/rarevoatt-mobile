@@ -50,7 +50,7 @@ class Outbox {
   }
 
   /// Saves a check-in / check-out / break for later, selfie included (kept in app storage).
-  static Future<void> addPunch({required String type, double? lat, double? lng, String? ssid, String? bssid, Uint8List? photo, String? method, String source = 'app', DateTime? at, String? webauthn}) async {
+  static Future<void> addPunch({required String type, double? lat, double? lng, String? ssid, String? bssid, Uint8List? photo, String? method, String source = 'app', DateTime? at, String? webauthn, double? accuracy, bool mocked = false}) async {
     final id = const Uuid().v4();
     await _add({
       'id': id,
@@ -61,6 +61,8 @@ class Outbox {
       if (ssid != null) 'ssid': ssid,
       if (bssid != null) 'bssid': bssid,
       'method': method,
+      if (accuracy != null) 'acc': accuracy,
+      if (mocked) 'mocked': true,
       if (photo != null) 'photo64': base64Encode(photo),
       if (webauthn != null) 'webauthn': webauthn,
       'source': source,
@@ -79,9 +81,11 @@ class Outbox {
       });
 
   /// Saves a location report after check-in (left / back at the office) for later.
-  static Future<void> addZone({required DateTime at, required double lat, required double lng}) => _add({
+  static Future<void> addZone({required DateTime at, required double lat, required double lng, double? accuracy, bool mocked = false}) => _add({
         'id': const Uuid().v4(),
         'kind': 'zone',
+        if (accuracy != null) 'acc': accuracy,
+        if (mocked) 'mocked': true,
         'lat': lat,
         'lng': lng,
         'at': at.toUtc().toIso8601String(),
@@ -114,12 +118,14 @@ class Outbox {
             photo: it['photo64'] == null ? null : base64Decode(it['photo64']),
             webauthn: it['webauthn'],
             method: it['method'],
+            accuracy: (it['acc'] as num?)?.toDouble(),
+            mocked: it['mocked'] == true,
             source: (it['source'] as String?) ?? 'app',
             clientId: it['id'], // the server ignores a repeat of the same id
             capturedAt: DateTime.parse(it['at']),
           );
         } else if (it['kind'] == 'zone') {
-          await Api.zone(lat: (it['lat'] as num).toDouble(), lng: (it['lng'] as num).toDouble(), at: DateTime.parse(it['at']), offline: true, clientId: it['id']);
+          await Api.zone(lat: (it['lat'] as num).toDouble(), lng: (it['lng'] as num).toDouble(), at: DateTime.parse(it['at']), offline: true, clientId: it['id'], accuracy: (it['acc'] as num?)?.toDouble(), mocked: it['mocked'] == true);
         } else {
           await Api.presence(it['stage'], at: DateTime.parse(it['at']), lat: (it['lat'] as num?)?.toDouble(), lng: (it['lng'] as num?)?.toDouble(), offline: true);
         }

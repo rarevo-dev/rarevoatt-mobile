@@ -7,7 +7,7 @@ import 'wifi.dart';
 import 'zone.dart';
 
 /// Android, while today's day is open (checked in, or additional hours running): a foreground location service
-/// (notification "RarevoAtt - attendance active") checks the location every 2 minutes. Leaving or coming back is confirmed
+/// (notification "RarevoAtt - attendance active") checks the location every 2 minutes (admin setting). Leaving or coming back is confirmed
 /// with a second fix and sent at once; otherwise the server gets a report every 10 minutes. The WiFi is checked every minute: when the office WiFi changes or drops, a GPS fix is taken and sent at once. The server decides from the
 /// exact office area: leaving = checked out (or the break / extra-hours rules), still inside = keep working.
 /// Stops after check-out. The web app (iPhone) cannot run this in the background.
@@ -40,6 +40,12 @@ class Tracking {
     return lastX['type'] == 'EXTRA_IN';
   }
 
+  /// Minutes between two looks, from the office's detection settings.
+  static Future<int> _every() async {
+    final t = await DayState.cached('/me/attendance/today');
+    return ((t?['detection']?['retryMinutes'] as num?)?.round() ?? 2).clamp(1, 15);
+  }
+
   static Future<void> _start() async {
     try {
       final perm = await Geolocator.checkPermission();
@@ -48,7 +54,7 @@ class Tracking {
         locationSettings: AndroidSettings(
           accuracy: LocationAccuracy.high,
           distanceFilter: 0,
-          intervalDuration: const Duration(minutes: 2),
+          intervalDuration: Duration(minutes: await _every()),
           foregroundNotificationConfig: const ForegroundNotificationConfig(
             notificationTitle: 'RarevoAtt - attendance active',
             notificationText: 'Detects when you leave or come back to the office while you are checked in.',
@@ -69,7 +75,7 @@ class Tracking {
   static Future<void> _send(Position p) async {
     // Only a fresh fix (a cached old one could wrongly say "in the office").
     if (DateTime.now().difference(p.timestamp).inMinutes > 5) return;
-    final o = (await DayState.load()).office;
+    final o = (await DayState.load()).office, was = _inside;
     if (hasZone(o)) {
       var now = insideOffice(o!, p.latitude, p.longitude, p.accuracy);
       final changed = now != null && _inside != null && now != _inside;
@@ -87,7 +93,8 @@ class Tracking {
       _inside = now ?? _inside;
     }
     _sentAt = DateTime.now();
-    await reportZoneFix(_sentAt!, p.latitude, p.longitude);
+    final action = await reportZoneFix(_sentAt!, p);
+    if (action != null && action.startsWith('confirming')) _inside = was; // not decided yet: the next look reports again
     if (!await _dayOpen()) await stop(); // checked out by the server (left the office)
   }
 
