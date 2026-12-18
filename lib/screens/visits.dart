@@ -88,6 +88,77 @@ class _VisitsScreenState extends State<VisitsScreen> {
     }
   }
 
+  /// The visit took longer than approved: ask for a later end time, right away or days later.
+  Future<void> addExtra(Map v) async {
+    final end = DateTime.parse(v['toAt']).toLocal();
+    TimeOfDay? to;
+    final reason = TextEditingController();
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+        final mins = to == null ? 0 : to!.hour * 60 + to!.minute - end.hour * 60 - end.minute;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Add extra time', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text('${v['client']}, ${DateFormat('EEE, d MMM').format(end)}. Approved until ${DateFormat('hh:mm a').format(end)}. Once your admin accepts, the extra time counts in your working hours.', style: const TextStyle(color: C.muted, fontSize: 13)),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.schedule, size: 18),
+              onPressed: () async {
+                final t = await showTimePicker(context: ctx, initialTime: to ?? TimeOfDay(hour: end.hour < 23 ? end.hour + 1 : 23, minute: end.minute));
+                if (t != null) set(() => to = t);
+              },
+              label: Text(to == null ? 'When did the visit really end?' : 'Ended at ${to!.format(ctx)}'),
+            ),
+            if (to != null) Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(mins > 0 ? 'Extra time: ${hText(mins)}' : 'Choose a time after ${DateFormat('hh:mm a').format(end)}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: mins > 0 ? C.primary : C.danger)),
+            ),
+            const SizedBox(height: 10),
+            TextField(controller: reason, maxLines: 2, decoration: const InputDecoration(labelText: 'Reason (optional)')),
+            const SizedBox(height: 14),
+            FilledButton(onPressed: mins > 0 ? () => Navigator.pop(ctx, true) : null, child: const Text('Send request')),
+          ]),
+        );
+      }),
+    );
+    if (ok != true || to == null) return;
+    try {
+      await Api.post('/me/visits/${v['id']}/extra', {'to': _hm(to!), 'reason': reason.text.trim()});
+      if (!mounted) return;
+      toast(context, 'Extra time request sent to your admin');
+      load();
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> cancelExtra(Map v) async {
+    try {
+      await Api.delete('/me/visits/${v['id']}/extra');
+      load();
+    } catch (e) {
+      if (mounted) toast(context, e.toString(), error: true);
+    }
+  }
+
+  /// "Extra time until 06:00 PM: waiting for approval", or null when none was asked for.
+  Widget? _extraLine(Map v, DateFormat t) {
+    final st = v['extraStatus'];
+    if (st == null || v['extraTo'] == null) return null;
+    final until = t.format(DateTime.parse(v['extraTo']).toLocal());
+    final (text, color) = switch (st) {
+      'PENDING' => ('Extra time until $until: waiting for approval', C.warning),
+      'APPROVED' => ('Extra time until $until: accepted', C.primary),
+      _ => ('Extra time until $until: rejected', C.danger),
+    };
+    return Text('$text${v['extraNote'] != null ? '\nAdmin: ${v['extraNote']}' : ''}', style: TextStyle(fontSize: 12, color: color));
+  }
+
   Future<void> cancel(Map v) async {
     try {
       await Api.delete('/me/visits/${v['id']}');
@@ -116,15 +187,20 @@ class _VisitsScreenState extends State<VisitsScreen> {
                     itemBuilder: (_, i) {
                       final v = visits[i];
                       final st = v['status'] as String;
+                      final extra = _extraLine(v, t), waiting = v['extraStatus'] == 'PENDING';
+                      final canAdd = st == 'APPROVED' && !waiting && !DateTime.parse(v['fromAt']).isAfter(DateTime.now());
                       return Box(child: Row(children: [
                         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(v['client'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
                           Text('${d.format(DateTime.parse(v['fromAt']).toLocal())}  ·  ${t.format(DateTime.parse(v['fromAt']).toLocal())} – ${t.format(DateTime.parse(v['toAt']).toLocal())}', style: const TextStyle(color: C.muted, fontSize: 13)),
                           if (v['adminNote'] != null) Text('Admin: ${v['adminNote']}', style: const TextStyle(fontSize: 12)),
+                          if (extra != null) Padding(padding: const EdgeInsets.only(top: 2), child: extra),
                         ])),
                         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                           StatusBadge(st == 'PENDING' ? 'LATE' : st == 'APPROVED' ? 'PRESENT' : 'ABSENT', label: statusLabel(st)),
                           if (st == 'PENDING') TextButton(onPressed: () => cancel(v), child: const Text('Cancel')),
+                          if (canAdd) TextButton(onPressed: () => addExtra(v), child: const Text('Add extra time')),
+                          if (waiting) TextButton(onPressed: () => cancelExtra(v), child: const Text('Cancel extra')),
                         ]),
                       ]));
                     },
