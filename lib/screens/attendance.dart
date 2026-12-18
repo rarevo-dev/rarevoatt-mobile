@@ -443,6 +443,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
           ])),
           const SectionTitle('Today'),
           Box(child: Column(children: [
+            if (WorkRing.of(data) case final ring?) Padding(padding: const EdgeInsets.only(bottom: 12), child: ring),
             KV('Status', pendingToday.isNotEmpty ? '${_checkedOut ? 'Checked out' : 'Checked in'} (waiting to sync)' : rec == null ? 'Not checked in' : statusLabel(rec!['checkOut'] == null && rec!['checkIn'] != null ? 'WORKING' : rec!['status'])),
             KV('Check-in (reached office)', fmtT(rec?['checkIn'])),
             if (_verified != null) KV('Verified', _verified!),

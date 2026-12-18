@@ -60,21 +60,77 @@ void toast(BuildContext context, String msg, {bool error = false}) => ScaffoldMe
 
 String fmtMin(num? m) => (m == null || m == 0) ? '–' : '${m ~/ 60}h ${(m % 60).round()}m';
 
-/// Today's numbers from the server (`day` in /me/attendance/today): worked vs target, break used / allowed, exits.
+/// Minutes as hours for the circle: 480 -> "8", 390 -> "6:30".
+String hShort(int m) => m % 60 == 0 ? '${m ~/ 60}' : '${m ~/ 60}:${(m % 60).toString().padLeft(2, '0')}';
+
+/// "1h", "45m", "1h 30m".
+String hText(int m) => m < 60 ? '${m}m' : '${m ~/ 60}h${m % 60 > 0 ? ' ${m % 60}m' : ''}';
+
+/// Today's hours as a circle: worked / needed (6:30/8), and what is beyond the full day as extra (8/8 +1h).
+/// Next to it: hours needed, left or extra, and the late time with what is still missing for a full Present.
+class WorkRing extends StatelessWidget {
+  final int worked, target, late;
+  final bool coverLate; // late time can be made up by staying on
+  const WorkRing({super.key, required this.worked, required this.target, this.late = 0, this.coverLate = true});
+
+  /// From /me/attendance/today. Null when the server sent neither today's numbers nor the rules.
+  static Widget? of(Map? today) {
+    final day = today?['day'] as Map?, rules = today?['rules'] as Map?;
+    final target = ((day?['targetMinutes'] ?? rules?['minWorkMinutes']) as num?)?.round() ?? 0;
+    if (target <= 0) return null;
+    return WorkRing(
+      worked: (day?['workMinutes'] as num?)?.round() ?? 0,
+      target: target,
+      late: (today?['record']?['lateMinutes'] as num?)?.round() ?? 0,
+      coverLate: rules?['lateCoverEvening'] != false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final full = worked >= target, extra = full ? worked - target : 0, left = full ? 0 : target - worked;
+    Widget line(String l, String v, [Color c = C.text]) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: C.muted, fontSize: 13))), Text(v, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: c))]),
+        );
+    return Row(children: [
+      SizedBox(
+        width: 112, height: 112,
+        child: Stack(alignment: Alignment.center, children: [
+          SizedBox.expand(child: CircularProgressIndicator(value: (worked / target).clamp(0, 1).toDouble(), strokeWidth: 9, strokeCap: StrokeCap.round, backgroundColor: C.border, color: C.primary)),
+          // Extra time: a second, inner circle.
+          if (extra > 0) SizedBox(width: 88, height: 88, child: CircularProgressIndicator(value: (extra / target).clamp(0, 1).toDouble(), strokeWidth: 5, strokeCap: StrokeCap.round, color: C.warning)),
+          SizedBox(width: 72, child: Column(mainAxisSize: MainAxisSize.min, children: [
+            FittedBox(child: Text('${hShort(full ? target : worked)}/${hShort(target)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+            if (extra > 0) FittedBox(child: Text('+${hText(extra)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: C.warning)))
+            else const Text('hours', style: TextStyle(fontSize: 11, color: C.muted)),
+          ])),
+        ]),
+      ),
+      const SizedBox(width: 16),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        line('Worked', hText(worked)),
+        line('Needed', hText(target)),
+        if (extra > 0) line('Extra', '+${hText(extra)}', C.warning) else line('Left', left == 0 ? 'Done' : hText(left), left == 0 ? C.primary : C.text),
+        if (late > 0) line('Late', hText(late), full && coverLate ? C.muted : C.warning),
+        if (late > 0 && coverLate) Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(full ? 'Late time made up: full Present' : 'Work ${hText(left)} more before 12 am for full Present', style: TextStyle(fontSize: 12, color: full ? C.primary : C.warning)),
+        ),
+      ])),
+    ]);
+  }
+}
+
+/// Today's numbers from the server (`day` in /me/attendance/today): break used / allowed, exits.
 class DayStrip extends StatelessWidget {
   final Map day;
   const DayStrip(this.day, {super.key});
   @override
   Widget build(BuildContext context) {
-    final worked = (day['workMinutes'] as num?) ?? 0, target = (day['targetMinutes'] as num?) ?? 480;
     final brk = (day['breakMinutes'] as num?) ?? 0, allowed = (day['breakAllowed'] as num?) ?? 0, extra = (day['extraBreakMinutes'] as num?) ?? 0;
     final exits = (day['exitCount'] as num?) ?? 0;
-    final pct = target > 0 ? (worked / target).clamp(0, 1).toDouble() : 0.0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ClipRRect(borderRadius: r6, child: LinearProgressIndicator(value: pct, minHeight: 6, backgroundColor: C.border, color: pct >= 1 ? C.dark : C.primary)),
-      const SizedBox(height: 6),
-      Text('${(pct * 100).round()}% of ${fmtMin(target)}', style: const TextStyle(color: C.muted, fontSize: 12)),
-      const SizedBox(height: 8),
       Wrap(spacing: 14, runSpacing: 6, children: [
         _chip(Icons.coffee_outlined, 'Break ${brk.round()} / ${allowed.round()} min', extra > 0 ? C.danger : C.text),
         _chip(Icons.hourglass_bottom, extra > 0 ? '${extra.round()} min over' : '${((day['breakLeft'] as num?) ?? 0).round()} min left', extra > 0 ? C.danger : C.primary),
