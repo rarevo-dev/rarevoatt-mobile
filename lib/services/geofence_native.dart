@@ -120,7 +120,13 @@ Future<Position?> _freshFix() async {
   try {
     return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
   } catch (_) {
-    try { return await Geolocator.getLastKnownPosition(); } catch (_) { return null; }
+    // No fresh fix in time (common in the background): use the last known position only if it is a few minutes old.
+    // An old one (e.g. from when they were still in the office) would wrongly say "in the office" after they left.
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && DateTime.now().difference(last.timestamp).inMinutes <= 5) return last;
+    } catch (_) {}
+    return null;
   }
 }
 
