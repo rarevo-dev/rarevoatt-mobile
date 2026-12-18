@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import '../theme.dart';
 
@@ -38,6 +39,41 @@ class KV extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(children: [Expanded(child: Text(k, style: const TextStyle(color: C.muted, fontSize: 13))), const SizedBox(width: 8), Flexible(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)))]),
       );
+}
+
+/// The day in parts, e.g. 10:00 - 13:00 worked, 13:00 - 14:00 client visit, 14:00 - 18:00 LOP.
+class DayParts extends StatelessWidget {
+  final List parts;
+  const DayParts(this.parts, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final t = DateFormat('hh:mm a');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final p in parts.cast<Map>())
+          Builder(builder: (_) {
+            final (label, color) = switch (p['kind']) {
+              'WORK' => ('Worked', C.primary),
+              'VISIT' => ('Client visit', const Color(0xFF2F7FC1)),
+              'EXTRA' => ('Additional time', const Color(0xFF7A5AF8)),
+              'LEAVE' => ('Half-day leave', C.leave),
+              'LOP' => ('LOP (not worked)', C.danger),
+              _ => ('Out of the office', C.warning),
+            };
+            return Container(
+              margin: const EdgeInsets.only(bottom: 3),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+              decoration: BoxDecoration(color: color.withOpacity(.07), border: Border(left: BorderSide(color: color, width: 3))),
+              child: Row(children: [
+                Expanded(child: Text('${t.format(DateTime.parse(p['from']).toLocal())} – ${t.format(DateTime.parse(p['to']).toLocal())}\n$label', style: TextStyle(fontSize: 12, color: color, height: 1.3))),
+                Text(hText((p['minutes'] as num).round()), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
+              ]),
+            );
+          }),
+      ]),
+    );
+  }
 }
 
 class SectionTitle extends StatelessWidget {

@@ -141,6 +141,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
     final first = types.cast<Map?>().firstOrNull?['id'] as String?;
     String? type = kind == 'EXTRA' ? (sick?['id'] ?? first) : first;
     var dates = <DateTime>{};
+    String? half; // FIRST | SECOND = half-day leave
     final reason = TextEditingController();
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -171,6 +172,14 @@ class _LeaveScreenState extends State<LeaveScreen> {
               DropdownButtonFormField<String>(value: type, decoration: const InputDecoration(labelText: 'Kind of leave'), items: [for (final t in types) DropdownMenuItem(value: t['id'] as String, child: Text(t['name']))], onChanged: (v) => set(() => type = v)),
               const SizedBox(height: 10),
             ],
+            if (kind != 'WFH') ...[
+              Wrap(spacing: 6, children: [
+                for (final (v, l) in const [(null, 'Full day'), ('FIRST', 'First half'), ('SECOND', 'Second half')])
+                  ChoiceChip(label: Text(l), selected: half == v, onSelected: (_) => set(() => half = v), selectedColor: C.light, shape: const RoundedRectangleBorder(borderRadius: r6)),
+              ]),
+              if (half != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Half-day leave counts as 0.5 day. You work the ${half == 'FIRST' ? 'second' : 'first'} half.', style: const TextStyle(color: C.muted, fontSize: 13))),
+              const SizedBox(height: 10),
+            ],
             OutlinedButton.icon(
               icon: const Icon(Icons.edit_calendar_outlined, size: 18),
               onPressed: () async {
@@ -198,9 +207,9 @@ class _LeaveScreenState extends State<LeaveScreen> {
     try {
       if (kind == 'LEAVE') {
         // How many days are paid and how many loss of pay, with this month's balance.
-        final p = await Api.post('/leave/preview', {'kind': 'LEAVE', 'dates': list});
+        final p = await Api.post('/leave/preview', {'kind': 'LEAVE', 'dates': list, if (half != null) 'half': half});
         if (!mounted) return;
-        final lop = (p['lop'] as num).toInt(), paid = (p['paid'] as num).toInt(), skipped = (p['skipped'] as num?)?.toInt() ?? 0;
+        final lop = p['lop'] as num, paid = p['paid'] as num, skipped = (p['skipped'] as num?)?.toInt() ?? 0;
         if (paid + lop == 0) return toast(context, 'These days are holidays or weekly offs', error: true);
         final go = await showDialog<String>(context: context, builder: (c) => AlertDialog(
               shape: const RoundedRectangleBorder(borderRadius: r6),
@@ -220,7 +229,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
         if (go == 'extra') { await request('EXTRA'); return; }
         if (go != 'send') return;
       }
-      await Api.post('/leave/requests', {'kind': kind, if (kind != 'WFH' && type != null) 'leaveTypeId': type, 'dates': list, 'reason': reason.text.trim(), 'acceptLop': true});
+      await Api.post('/leave/requests', {'kind': kind, if (kind != 'WFH' && type != null) 'leaveTypeId': type, 'dates': list, if (kind != 'WFH' && half != null) 'half': half, 'reason': reason.text.trim(), 'acceptLop': true});
       if (!mounted) return;
       toast(context, '${_kinds[kind]} requested');
       load();
@@ -352,7 +361,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name']].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
+                Expanded(child: Text([_kinds[r['kind'] ?? 'LEAVE'] ?? 'Leave', if (r['kind'] != 'WFH' && r['leaveType'] != null) r['leaveType']['name'], if (r['half'] != null) r['half'] == 'FIRST' ? 'first half' : 'second half'].join(' · '), style: const TextStyle(fontWeight: FontWeight.w600))),
                 StatusBadge(r['status'] == 'PENDING' ? 'LATE' : r['status'] == 'APPROVED' ? 'PRESENT' : r['status'] == 'CANCELLED' ? 'OUT' : 'ABSENT', label: statusLabel(r['status'])),
               ]),
               const SizedBox(height: 4),
