@@ -81,10 +81,15 @@ void heartbeatDispatcher() {
   });
 }
 
+/// A fresh GPS fix from the foreground tracking (no second fix needed).
+Future<void> reportZoneFix(DateTime at, double lat, double lng) => _zone(at, lat, lng, fix: false);
+
 /// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
-Future<void> _zone(DateTime at, double? lat, double? lng) async {
-  final fix = await _freshFix(); // OS geofences are coarse: confirm with a fresh GPS fix
-  if (fix != null) { lat = fix.latitude; lng = fix.longitude; }
+Future<void> _zone(DateTime at, double? lat, double? lng, {bool fix = true}) async {
+  if (fix) {
+    final f = await _freshFix(); // OS geofences are coarse: confirm with a fresh GPS fix
+    if (f != null) { lat = f.latitude; lng = f.longitude; }
+  }
   if (lat == null || lng == null) return;
   final st = await DayState.load();
   final o = st.office;

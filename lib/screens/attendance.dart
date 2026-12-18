@@ -12,6 +12,7 @@ import '../services/verify.dart';
 import '../services/zone_watch.dart';
 import '../services/zone.dart';
 import '../services/wifi.dart';
+import '../services/tracking.dart';
 import 'visits.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
@@ -63,6 +64,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       if (mounted) setState(() { data = stale ? {...d, 'record': null, 'presence': null} : d; offline = cached; pendingToday = pend; arrivedAt = (a != null && DateTime.now().difference(a).inHours < 3) ? a : null; });
       await locate(silent: true);
       await checkWifi(); // after GPS, so the server can remember this WiFi if the phone is inside the office area
+      Tracking.sync(); // Android: 10-minute location while checked in (stops after check-out)
       // Auto prompt when the app opens and the employee is not checked in yet:
       // at the office (GPS or office WiFi), opened by the "joined office WiFi" shortcut, or special access in shift time.
       final atOffice = onWifi || (distance != null && distance! <= 0);

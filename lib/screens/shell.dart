@@ -6,6 +6,7 @@ import '../services/platform.dart';
 import '../services/zone_watch.dart';
 import '../services/web_push.dart';
 import '../services/geofence.dart';
+import '../services/tracking.dart';
 import 'dart:async';
 import '../services/notify.dart';
 import '../services/outbox.dart';
@@ -69,6 +70,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (isWeb) ZoneWatch.resume();
       homeKey.currentState?.load();
       attKey.currentState?.resumed();
+      Tracking.sync();
     }
   }
 
