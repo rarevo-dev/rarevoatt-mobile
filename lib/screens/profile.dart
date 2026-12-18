@@ -131,8 +131,9 @@ class _LeaveScreenState extends State<LeaveScreen> {
   }
 
   String _n(dynamic v) {
+    // Leave days always with 2 decimals, e.g. 13.17 or -1.00.
     final d = (v as num?)?.toDouble() ?? 0;
-    return d == d.roundToDouble() ? d.toInt().toString() : d.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '');
+    return d.toStringAsFixed(2);
   }
 
   Future<void> request([String kind = 'LEAVE']) async {
@@ -310,8 +311,8 @@ class _LeaveScreenState extends State<LeaveScreen> {
               crossAxisSpacing: 8,
               childAspectRatio: 1.15,
               children: [
-                _tile(Icons.event_available, 'Left this month', s['remainingThisMonth'], C.primary),
-                _tile(Icons.savings_outlined, 'Left this year', s['remainingYear'], C.primary),
+                _tile(Icons.event_available, 'Left this month', s['remainingThisMonth'], (s['remainingThisMonth'] as num) < 0 ? C.danger : C.primary),
+                _tile(Icons.savings_outlined, 'Left this year', s['remainingYear'], (s['remainingYear'] as num) < 0 ? C.danger : C.primary),
                 _tile(Icons.calendar_today_outlined, 'Yearly total', s['entitled'] ?? s['totalYearly'], C.dark),
                 _tile(Icons.check_circle_outline, 'Paid leave used', s['used'] ?? s['totalUsed'], C.leave),
                 _tile(Icons.add_task, 'Extra (paid)', s['extraPaid'] ?? 0, C.wfh),
