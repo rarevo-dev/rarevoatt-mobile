@@ -31,7 +31,6 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   final now = DateTime.now();
-  final today = now.toIso8601String().substring(0, 10);
   final st = await DayState.load();
   double? lat = params.location?.latitude, lng = params.location?.longitude;
 
@@ -40,17 +39,7 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
       await _zoneOnReturn(lat, lng);
       return;
     }
-    final firstToday = prefs.getString('lastArrivalPrompt') != today;
-    await prefs.setString('lastArrivalPrompt', today);
-    if (firstToday || prefs.getString('lastExit')?.startsWith(today) == true) {
-      await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
-    }
-    await _report('ARRIVED', now, lat, lng);
-    final office = st.office?['name'] ?? 'the office';
-    // Full-screen notification opens the check-in screen. If the app is already on screen it shows the popup
-    // directly (and removes the notification).
-    await Notify.popup(1, 'You reached $office at ${DayState.fmt(now.hour * 60 + now.minute)}', 'Check in now with fingerprint, face or selfie. Your arrival time is saved.', payload: 'arrived');
-    IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
+    await _arrived(prefs, st, now, lat, lng);
   } else if (params.event == GeofenceEvent.exit) {
     await prefs.setString('lastExit', now.toIso8601String());
     if (!st.checkedIn) {
@@ -61,7 +50,24 @@ Future<void> geofenceTriggered(GeofenceCallbackParams params) async {
   }
 }
 
-/// Android, every 15 min in the background (WorkManager): while today's day is open (checked in, or checked out with
+/// Reached the office, not checked in yet: the server gets the arrival time and the check-in screen pops up.
+Future<void> _arrived(SharedPreferences prefs, DayState st, DateTime now, double? lat, double? lng) async {
+  final today = now.toIso8601String().substring(0, 10);
+  final firstToday = prefs.getString('lastArrivalPrompt') != today;
+  await prefs.setString('lastArrivalPrompt', today);
+  if (firstToday || prefs.getString('lastExit')?.startsWith(today) == true) {
+    await prefs.setString('arrivedAt', now.toUtc().toIso8601String());
+  }
+  await _report('ARRIVED', now, lat, lng);
+  final office = st.office?['name'] ?? 'the office';
+  // Full-screen notification opens the check-in screen. If the app is already on screen it shows the popup
+  // directly (and removes the notification).
+  await Notify.popup(1, 'You reached $office at ${DayState.fmt(now.hour * 60 + now.minute)}', 'Check in now with fingerprint, face or selfie. Your arrival time is saved.', payload: 'arrived');
+  IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
+}
+
+/// Android, every 15 min in the background (WorkManager): sends what is still waiting on the phone; before check-in,
+/// looks whether the phone is in the office in case Android did not report the arrival; while today's day is open (checked in, or checked out with
 /// possible additional hours), sends a fresh GPS fix so the server knows the phone is still in the office. No report
 /// from the office for 30 min = additional hours end at the last time the phone was seen there.
 @pragma('vm:entry-point')
@@ -73,7 +79,17 @@ void heartbeatDispatcher() {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
       final st = await DayState.load();
-      if (st.checkedIn) await _zone(DateTime.now(), null, null);
+      final now = DateTime.now();
+      if (st.checkedIn) {
+        await _zone(now, null, null);
+      } else {
+        await Outbox.flush();
+        final o = st.office;
+        if (hasZone(o) && st.mayArrive(now) && prefs.getString('lastArrivalPrompt') != now.toIso8601String().substring(0, 10)) {
+          final f = await _freshFix();
+          if (f != null && insideOffice(o!, f.latitude, f.longitude, f.accuracy) == true) await _arrived(prefs, st, now, f.latitude, f.longitude);
+        }
+      }
     } catch (e) {
       debugPrint('Heartbeat failed: $e');
     }
@@ -104,8 +120,13 @@ Future<void> reportZoneFix(DateTime at, double lat, double lng) => _zone(at, lat
 /// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
 Future<void> _zone(DateTime at, double? lat, double? lng, {bool fix = true}) async {
   if (fix) {
-    final f = await _freshFix(); // OS geofences are coarse: confirm with a fresh GPS fix
-    if (f != null) { lat = f.latitude; lng = f.longitude; }
+    // OS geofences are coarse: confirm with a fresh GPS fix. One bad fix (common indoors) must not look like leaving:
+    // look a second time, and if it still can't tell, report nothing now (or the position the OS gave).
+    final o = (await DayState.load()).office;
+    bool unsure(Position p) => hasZone(o) && outsideBy(o!, p.latitude, p.longitude) > 30 && insideOffice(o, p.latitude, p.longitude, p.accuracy) == null;
+    var f = await _freshFix();
+    if (f != null && unsure(f)) f = await _freshFix();
+    if (f != null && !unsure(f)) { lat = f.latitude; lng = f.longitude; }
   }
   if (lat == null || lng == null) return;
   final st = await DayState.load();
@@ -222,6 +243,20 @@ class GeofenceService {
     } catch (e) {
       debugPrint('Geofence registration failed: $e');
       return false;
+    }
+  }
+
+  /// Android's battery saver stops background detection on many phones. Asks once every 3 days until it is allowed.
+  static Future<void> askBattery() async {
+    try {
+      if (!Platform.isAndroid || await Permission.ignoreBatteryOptimizations.isGranted) return;
+      final prefs = await SharedPreferences.getInstance();
+      final last = DateTime.tryParse(prefs.getString('batteryAsked') ?? '');
+      if (last != null && DateTime.now().difference(last).inDays < 3) return;
+      await prefs.setString('batteryAsked', DateTime.now().toIso8601String());
+      await Permission.ignoreBatteryOptimizations.request();
+    } catch (e) {
+      debugPrint('Battery permission failed: $e');
     }
   }
 

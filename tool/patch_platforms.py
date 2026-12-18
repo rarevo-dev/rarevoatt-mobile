@@ -5,7 +5,7 @@ m = pathlib.Path('android/app/src/main/AndroidManifest.xml')
 s = m.read_text()
 perms = ['INTERNET', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA',
          'POST_NOTIFICATIONS', 'USE_BIOMETRIC', 'FOREGROUND_SERVICE_LOCATION', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_INSTALL_PACKAGES', 'WAKE_LOCK', 'FOREGROUND_SERVICE',
-         'USE_FULL_SCREEN_INTENT', 'VIBRATE', 'ACCESS_WIFI_STATE', 'ACCESS_NETWORK_STATE']
+         'USE_FULL_SCREEN_INTENT', 'VIBRATE', 'ACCESS_WIFI_STATE', 'ACCESS_NETWORK_STATE', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']
 add = ''.join(f'    <uses-permission android:name="android.permission.{p}"/>\n' for p in perms if p not in s)
 s = s.replace('<application', add + '    <application', 1)
 s = s.replace('android:label="rarevoatt"', 'android:label="RarevoAtt"')

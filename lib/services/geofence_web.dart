@@ -10,5 +10,6 @@ class UiPort {
 class GeofenceService {
   static Future<bool> ensurePermissions() async => true;
   static Future<bool> register({required double lat, required double lng, required double radius}) async => false;
+  static Future<void> askBattery() async {}
   static Future<void> clear() async {}
 }

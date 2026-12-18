@@ -47,6 +47,14 @@ class DayState {
     return endMin > startMin ? m >= endMin : (m >= endMin && m < startMin);
   }
 
+  /// When to look for a missed arrival in the background: from 2 hours before the shift until it ends, on working days.
+  bool mayArrive(DateTime now) {
+    final off = ((shift?['weeklyOffDays'] as List?) ?? const [0]).map((e) => (e as num).toInt());
+    if (checkedIn || shift == null || off.contains(now.weekday % 7)) return false;
+    final m = now.hour * 60 + now.minute;
+    return endMin > startMin ? m >= startMin - 120 && m < endMin : m >= startMin - 120;
+  }
+
   static String fmt(int minutes) {
     final h = minutes ~/ 60, m = minutes % 60;
     return '${h % 12 == 0 ? 12 : h % 12}:${m.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';

@@ -4,10 +4,11 @@ import 'package:geolocator/geolocator.dart';
 import 'day_state.dart';
 import 'geofence_native.dart' show reportZoneFix;
 import 'wifi.dart';
+import 'zone.dart';
 
 /// Android, while today's day is open (checked in, or additional hours running): a foreground location service
-/// (notification "RarevoAtt - attendance active") sends the location every 10 minutes, and the WiFi is checked every
-/// minute: when the office WiFi changes or drops, a GPS fix is taken and sent at once. The server decides from the
+/// (notification "RarevoAtt - attendance active") checks the location every 2 minutes. Leaving or coming back is confirmed
+/// with a second fix and sent at once; otherwise the server gets a report every 10 minutes. The WiFi is checked every minute: when the office WiFi changes or drops, a GPS fix is taken and sent at once. The server decides from the
 /// exact office area: leaving = checked out (or the break / extra-hours rules), still inside = keep working.
 /// Stops after check-out. The web app (iPhone) cannot run this in the background.
 class Tracking {
@@ -15,6 +16,8 @@ class Tracking {
   static Timer? _wifiTimer;
   static String? _lastBssid;
   static bool _wifiKnown = false;
+  static bool? _inside; // last known: in the office area or not
+  static DateTime? _sentAt;
 
   static bool get running => _sub != null;
 
@@ -45,16 +48,18 @@ class Tracking {
         locationSettings: AndroidSettings(
           accuracy: LocationAccuracy.high,
           distanceFilter: 0,
-          intervalDuration: const Duration(minutes: 10),
+          intervalDuration: const Duration(minutes: 2),
           foregroundNotificationConfig: const ForegroundNotificationConfig(
             notificationTitle: 'RarevoAtt - attendance active',
-            notificationText: 'Checking your office location every 10 minutes while you are checked in.',
+            notificationText: 'Detects when you leave or come back to the office while you are checked in.',
             enableWakeLock: true,
             setOngoing: true,
           ),
         ),
       ).listen((p) => _send(p), onError: (_) {});
       _wifiKnown = false;
+      _inside = null;
+      _sentAt = null;
       _wifiTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkWifi());
     } catch (_) {
       await stop();
@@ -64,7 +69,25 @@ class Tracking {
   static Future<void> _send(Position p) async {
     // Only a fresh fix (a cached old one could wrongly say "in the office").
     if (DateTime.now().difference(p.timestamp).inMinutes > 5) return;
-    await reportZoneFix(DateTime.now(), p.latitude, p.longitude);
+    final o = (await DayState.load()).office;
+    if (hasZone(o)) {
+      var now = insideOffice(o!, p.latitude, p.longitude, p.accuracy);
+      final changed = now != null && _inside != null && now != _inside;
+      if (changed && now == false) {
+        // One wrong fix must not check anyone out: look again before saying they left.
+        final again = await _fix();
+        if (again == null) return;
+        now = insideOffice(o, again.latitude, again.longitude, again.accuracy);
+        if (now != false) return;
+        p = again;
+      }
+      final due = _sentAt == null || DateTime.now().difference(_sentAt!).inSeconds >= 590;
+      if (!changed && !due) return;
+      if (now == null && outsideBy(o, p.latitude, p.longitude) > 30) return; // too inaccurate to tell
+      _inside = now ?? _inside;
+    }
+    _sentAt = DateTime.now();
+    await reportZoneFix(_sentAt!, p.latitude, p.longitude);
     if (!await _dayOpen()) await stop(); // checked out by the server (left the office)
   }
 
@@ -75,10 +98,16 @@ class Tracking {
     _lastBssid = b;
     _wifiKnown = true;
     if (!changed) return;
+    final p = await _fix();
+    if (p != null) await _send(p);
+  }
+
+  static Future<Position?> _fix() async {
     try {
-      final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 30)));
-      await _send(p);
-    } catch (_) {}
+      return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 30)));
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> stop() async {

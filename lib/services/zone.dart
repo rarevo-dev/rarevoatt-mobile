@@ -19,4 +19,13 @@ double outsideBy(Map office, double lat, double lng) {
   return math.max(0, d - ((office['radiusM'] as num?)?.toDouble() ?? 150));
 }
 
+/// What one GPS fix says about the office area, same limits as the server: inside = within 15 m, left = more than 30 m
+/// out. Null = can't tell: between the two, or outside by less than the fix's own error ([accuracyM]), as happens indoors.
+bool? insideOffice(Map office, double lat, double lng, double accuracyM) {
+  final out = outsideBy(office, lat, lng);
+  if (out <= 15) return true;
+  if (out <= 30 || (accuracyM > 50 && out <= accuracyM)) return null;
+  return false;
+}
+
 bool hasZone(Map? office) => office != null && office['latitude'] != null && office['longitude'] != null;

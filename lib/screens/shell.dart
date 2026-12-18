@@ -101,6 +101,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (mounted) await Greeting.maybeShow(context);
     if (isWeb) await WebPush.resubscribe();
     await _registerGeofence(); // the location permission itself is asked by LocationGate
+    await GeofenceService.askBattery();
     // Saved on the phone for offline use: holidays and approved leave (no reminders on those days).
     await Api.getCached('/leave/holidays').catchError((_) => (null, true));
     await Api.getCached('/leave/requests?status=APPROVED').catchError((_) => (null, true));

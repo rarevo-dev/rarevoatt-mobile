@@ -20,6 +20,7 @@ class LocationGate extends StatefulWidget {
 class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver {
   bool? ok; // null = checking
   bool gpsOff = false;
+  bool approx = false; // only the approximate location is allowed: the office area can't be checked
   bool asking = false;
 
   @override
@@ -55,9 +56,10 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
   Future<void> _check({bool ask = false}) async {
     final service = await Geolocator.isLocationServiceEnabled();
     final always = await Permission.locationAlways.isGranted;
+    final rough = always && await Geolocator.getLocationAccuracy().then((a) => a == LocationAccuracyStatus.reduced, onError: (_) => false);
     if (!mounted) return;
     final was = ok;
-    setState(() { gpsOff = !service; ok = service && always; });
+    setState(() { gpsOff = !service; approx = rough; ok = service && always && !rough; });
     if (ok == true && was == false) widget.onGranted?.call();
     if (ask && !always) await allow();
   }
@@ -73,6 +75,7 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
     }
     try {
       if (gpsOff) { await Geolocator.openLocationSettings(); return; }
+      if (approx) { await openAppSettings(); return; }
       var s = await Permission.locationWhenInUse.request();
       if (s.isPermanentlyDenied) { await openAppSettings(); return; }
       if (!s.isGranted) return;
@@ -94,7 +97,7 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
           child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Icon(Icons.location_on, size: 64, color: C.primary),
             const SizedBox(height: 16),
-            Text(isWeb ? 'Allow location for RarevoAtt' : gpsOff ? 'Turn on location (GPS)' : 'Allow location all the time',
+            Text(isWeb ? 'Allow location for RarevoAtt' : gpsOff ? 'Turn on location (GPS)' : approx ? 'Turn on precise location' : 'Allow location all the time',
                 textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
             const SizedBox(height: 10),
             Text(
@@ -104,20 +107,22 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
                       : 'RarevoAtt needs your location to record check-in, breaks and check-out at the office. Tap Allow, then choose Allow on the browser question.')
                   : gpsOff
                   ? 'RarevoAtt needs your phone location turned on to record attendance at the office.'
+                  : approx
+                  ? 'Only your approximate location is allowed now. RarevoAtt needs the precise location to know when you are inside the office area.'
                   : 'RarevoAtt records your check-in, breaks and check-out when you arrive at or leave the office, even when the app is closed. '
                     'For this, location must be set to "Allow all the time". You only need to do this once.',
               textAlign: TextAlign.center, style: const TextStyle(color: C.muted),
             ),
             if (!gpsOff && !isWeb) ...[
               const SizedBox(height: 16),
-              const Text('On the next screen: Permissions → Location → Allow all the time',
-                  textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w500)),
+              Text('On the next screen: Permissions → Location → ${approx ? 'Use precise location' : 'Allow all the time'}',
+                  textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w500)),
             ],
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: asking ? null : (isWeb && webBlocked ? _checkWeb : allow),
               icon: Icon(isWeb ? Icons.location_on : Icons.settings),
-              label: Text(isWeb ? (webBlocked ? 'I allowed it, check again' : 'Allow location') : gpsOff ? 'Turn on location' : 'Allow all the time'),
+              label: Text(isWeb ? (webBlocked ? 'I allowed it, check again' : 'Allow location') : gpsOff ? 'Turn on location' : approx ? 'Open settings' : 'Allow all the time'),
             ),
           ]),
         ),
