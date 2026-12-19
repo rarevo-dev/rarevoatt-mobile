@@ -94,8 +94,10 @@ class DayParts extends StatelessWidget {
           Builder(builder: (_) {
             final (label, color) = switch (p['kind']) {
               'WORK' => ('Worked', C.primary),
-              'VISIT' => ('Client visit', const Color(0xFF2F7FC1)),
-              'EXTRA' => ('Additional time', const Color(0xFF7A5AF8)),
+              'LATE' => ('Late', const Color(0xFFC2410C)),
+              'BREAK' => ('Break', const Color(0xFF8D6E63)),
+              'VISIT' => ('Client visit', const Color(0xFF1AA3C9)),
+              'EXTRA' => ('Extra time', const Color(0xFF7A5AF8)),
               'LEAVE' => ('Half-day leave', C.leave),
               'LOP' => ('LOP (not worked)', C.danger),
               _ => ('Out of the office', C.warning),

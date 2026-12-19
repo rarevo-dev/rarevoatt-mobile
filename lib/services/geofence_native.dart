@@ -91,11 +91,13 @@ void heartbeatDispatcher() {
         final asked = prefs.getString('lastArrivalPrompt') == today, n = prefs.getString('promptDay') == today ? prefs.getInt('promptCount') ?? 0 : 0;
         if (hasZone(o) && st.mayArrive(now) && n < 4) {
           final f = await _freshFix();
-          if (f != null && !f.isMocked && insideOffice(o!, f.latitude, f.longitude, f.accuracy) == true) {
+          final here = f != null ? !f.isMocked && insideOffice(o!, f.latitude, f.longitude, f.accuracy) == true : await _onOfficeWifi(); // no GPS indoors: the office WiFi
+          if (here) {
             await prefs.setString('promptDay', today);
             await prefs.setInt('promptCount', n + 1);
             if (!asked) {
-              await _arrived(prefs, st, now, f.latitude, f.longitude);
+              if (f == null) await reportWifi(); // the server checks the WiFi itself, so the arrival time counts
+              await _arrived(prefs, st, now, f?.latitude, f?.longitude);
             } else {
               await Notify.popup(1, 'You are not checked in yet', 'Confirm with fingerprint, face or selfie. Your arrival time is saved.', payload: 'arrived');
             }
@@ -143,6 +145,52 @@ Future<void> _zoneOnReturn(double? lat, double? lng) async {
 /// A fresh GPS fix from the foreground tracking (no second fix needed). Returns what the server did with it.
 Future<String?> reportZoneFix(DateTime at, Position p) => _zone(at, p.latitude, p.longitude, fix: false, from: p, wait: false);
 
+/// The server says whether the WiFi the phone is on belongs to the office.
+Future<bool> _onOfficeWifi() async {
+  final w = await OfficeWifi.read();
+  return w.bssid != null && await OfficeWifi.atOffice(ssid: w.ssid, bssid: w.bssid);
+}
+
+/// On a WiFi: tells the server which one, without GPS. Only the office WiFi counts there; any other says nothing.
+/// Returns what the server did with it. Null = no WiFi, no internet, or not counted.
+Future<String?> reportWifi() async {
+  final b = (await OfficeWifi.read()).bssid;
+  if (b == null) return null;
+  try {
+    if (await Api.token() == null) return null;
+    await Outbox.flush();
+    if ((await Outbox.items()).isNotEmpty) return null; // older reports go first
+    final at = DateTime.now(), r = await Api.zone(at: at, bssid: b);
+    return await _tell(r, DayState.fmt(at.hour * 60 + at.minute));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Shows the employee what the server did with a report: checked in again, extra hours, the confirm popup.
+Future<String?> _tell(dynamic r, String t) async {
+  final String? action = r is Map ? r['action'] : null;
+  final confirm = r is Map && r['verifyReturn'] == true;
+  await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
+  switch (action) {
+    case 'break_start': await Notify.show(2, 'Left the office at $t', 'Coming back checks you in again automatically.'); break;
+    case 'break_end': if (!confirm) await Notify.show(2, 'Checked in again at $t', 'Welcome back.'); break;
+    case 'ask_check_in':
+      await Notify.popup(1, 'You are back at the office', 'Check in again to continue your shift.', payload: 'arrived');
+      IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
+      break;
+    case 'limit': await Notify.show(8, 'No check-in left today', 'You have used all check-ins your company allows in a day. Ask your admin.'); break;
+    case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
+    case 'extra_start': if (!confirm) await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
+    case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;
+  }
+  if (confirm) {
+    await Notify.popup(5, 'Check in: you are back at the office', 'Back at $t. Confirm with fingerprint, face or selfie. Your time is already counting.', payload: 'return');
+    IsolateNameServer.lookupPortByName(uiPortName)?.send('return');
+  }
+  return action;
+}
+
 /// Sends the zone change to the server (or keeps it for later) and tells the employee what happened.
 /// [from]: the fix the position came from. [wait]: stay and report again while the server is still confirming.
 Future<String?> _zone(DateTime at, double? lat, double? lng, {bool fix = true, Position? from, bool wait = true}) async {
@@ -156,7 +204,7 @@ Future<String?> _zone(DateTime at, double? lat, double? lng, {bool fix = true, P
     if (f != null && unsure(f)) f = await _freshFix();
     if (f != null && !unsure(f)) { lat = f.latitude; lng = f.longitude; from = f; }
   }
-  if (lat == null || lng == null) return null;
+  if (lat == null || lng == null) return reportWifi(); // no fix indoors: the office WiFi still shows they are here
   final st = await DayState.load();
   final o = st.office;
   final t = DayState.fmt(at.hour * 60 + at.minute);
@@ -174,25 +222,7 @@ Future<String?> _zone(DateTime at, double? lat, double? lng, {bool fix = true, P
       if (f == null) continue;
       r = await Api.zone(lat: f.latitude, lng: f.longitude, bssid: (await OfficeWifi.read()).bssid, accuracy: f.accuracy, mocked: f.isMocked);
     }
-    action = r is Map ? r['action'] : null;
-    final confirm = r is Map && r['verifyReturn'] == true;
-    await Api.getCached('/me/attendance/today').catchError((_) => (null, true));
-    switch (action) {
-      case 'break_start': await Notify.show(2, 'Left the office at $t', 'Coming back checks you in again automatically.'); break;
-      case 'break_end': if (!confirm) await Notify.show(2, 'Checked in again at $t', 'Welcome back.'); break;
-      case 'ask_check_in':
-        await Notify.popup(1, 'You are back at the office', 'Check in again to continue your shift.', payload: 'arrived');
-        IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
-        break;
-      case 'limit': await Notify.show(8, 'No check-in left today', 'You have used all check-ins your company allows in a day. Ask your admin.'); break;
-      case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
-      case 'extra_start': if (!confirm) await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
-      case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;
-    }
-    if (confirm) {
-      await Notify.popup(5, 'Check in: you are back at the office', 'Back at $t. Confirm with fingerprint, face or selfie. Your time is already counting.', payload: 'return');
-      IsolateNameServer.lookupPortByName(uiPortName)?.send('return');
-    }
+    action = await _tell(r, t);
   } on OfflineException {
     // Only clear changes are kept for later (GPS drift near the edge is ignored).
     if (out == null || out <= 15 || out > 30) {

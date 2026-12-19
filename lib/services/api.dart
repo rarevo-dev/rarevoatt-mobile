@@ -160,11 +160,11 @@ class Api {
 
   /// After check-in: where the phone is. The server turns leaving / coming back into breaks, check-out and extra hours.
   /// Returns e.g. {action: break_start | break_end | checked_out | extra_start | extra_end | none}.
-  static Future<dynamic> zone({required double lat, required double lng, DateTime? at, bool offline = false, String? clientId, String? bssid, double? accuracy, bool mocked = false}) => post('/me/attendance/zone', {
+  /// Without [lat] / [lng]: no GPS fix indoors, only the office WiFi says where the phone is.
+  static Future<dynamic> zone({double? lat, double? lng, DateTime? at, bool offline = false, String? clientId, String? bssid, double? accuracy, bool mocked = false}) => post('/me/attendance/zone', {
         if (accuracy != null) 'accuracyM': accuracy,
         if (mocked) 'mocked': true, // a fake-location app is on
-        'latitude': lat,
-        'longitude': lng,
+        if (lat != null && lng != null) ...{'latitude': lat, 'longitude': lng} else 'wifiOnly': true,
         'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
         'deviceNow': DateTime.now().toUtc().toIso8601String(),
         'clientId': clientId ?? const Uuid().v4(),

@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:geolocator/geolocator.dart';
 import 'day_state.dart';
-import 'geofence_native.dart' show reportZoneFix;
+import 'geofence_native.dart' show reportWifi, reportZoneFix;
 import 'wifi.dart';
 import 'zone.dart';
 
 /// Android, while today's day is open (checked in, or additional hours running): a foreground location service
 /// (notification "RarevoAtt - attendance active") checks the location every 2 minutes (admin setting). Leaving or coming back is confirmed
-/// with a second fix and sent at once; otherwise the server gets a report every 10 minutes. The WiFi is checked every minute: when the office WiFi changes or drops, a GPS fix is taken and sent at once. The server decides from the
+/// with a second fix and sent at once; otherwise the server gets a report every 5 minutes, by the WiFi alone when there is no GPS fix indoors. The WiFi is checked every minute: when the office WiFi changes or drops, a GPS fix is taken and sent at once. The server decides from the
 /// exact office area: leaving = checked out (or the break / extra-hours rules), still inside = keep working.
 /// Stops after check-out. The web app (iPhone) cannot run this in the background.
 class Tracking {
@@ -87,7 +87,7 @@ class Tracking {
         if (now != false) return;
         p = again;
       }
-      final due = _sentAt == null || DateTime.now().difference(_sentAt!).inSeconds >= 590;
+      final due = _sentAt == null || DateTime.now().difference(_sentAt!).inSeconds >= 290;
       if (!changed && !due) return;
       if (now == null && outsideBy(o, p.latitude, p.longitude) > 30) return; // too inaccurate to tell
       _inside = now ?? _inside;
@@ -104,6 +104,15 @@ class Tracking {
     final changed = _wifiKnown && b != _lastBssid;
     _lastBssid = b;
     _wifiKnown = true;
+    // On a WiFi: say so right away when it is a new one, and whenever nothing was sent for 5 minutes (no GPS indoors).
+    final quiet = _sentAt == null || DateTime.now().difference(_sentAt!).inSeconds >= 290;
+    if (b != null && (changed || quiet)) {
+      final action = await reportWifi();
+      if (action != null) {
+        _sentAt = DateTime.now();
+        if (action == 'break_end' || action == 'extra_start') _inside = true;
+      }
+    }
     if (!changed) return;
     final p = await _fix();
     if (p != null) await _send(p);
