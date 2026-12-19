@@ -1,0 +1,51 @@
+name: Google Play file
+
+# Makes the AAB for the Play Console: the app without its own updater (Google does not allow that), signed with our key.
+# Runs with every release; by hand for a version that is already out: ref = its tag, build = its build number.
+# Download it from the run page (Artifacts).
+on:
+  workflow_call:
+    inputs:
+      ref: { type: string, required: false }
+      build: { type: string, required: true }
+  workflow_dispatch:
+    inputs:
+      ref: { description: 'Tag, e.g. v1.26.0', type: string, required: true }
+      build: { description: 'Build number of that release', type: string, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  aab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref || github.ref }}' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Play version and platform folders
+        env: { PLAY: '1' }
+        run: |
+          python3 tool/play_build.py
+          flutter create --org com.rarevo --project-name rarevoatt --platforms android,ios .
+          python3 tool/patch_platforms.py
+          rm -rf test
+      - name: Signing key
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > android/app/release.jks
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=rarevoatt\nkeyPassword=%s\n' "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" > android/key.properties
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+      - name: Build AAB
+        env: { REF: '${{ inputs.ref || github.ref_name }}', BUILD: '${{ inputs.build }}' }
+        run: |
+          TAG="${REF#v}"; [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || TAG="1.0.0"
+          flutter build appbundle --release --build-name=$TAG --build-number=$BUILD --dart-define=API_URL=${{ vars.API_URL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RarevoAtt-play-store
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
