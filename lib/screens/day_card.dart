@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../theme.dart';
+import 'corrections.dart';
 import 'home.dart';
 import 'visits.dart';
 import 'widgets.dart';
@@ -66,9 +67,17 @@ class DayCard extends StatelessWidget {
             child: Row(children: [for (var j = i; j < i + 3; j++) ...[if (j > i) const SizedBox(width: 8), Expanded(child: j < boxes.length ? _box(boxes[j]) : const SizedBox.shrink())]]),
           ),
         ],
+        for (final c in ((d['corrections'] as List?) ?? const []).cast<Map>()) CorrectionLine(c),
+        if (onChanged != null && _missing && canCorrect(DateTime.parse(d['date'])) && !((d['corrections'] as List?) ?? const []).any((c) => c['status'] == 'PENDING')) Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(onPressed: () async { if (await askCorrection(context, date: DateTime.parse(d['date']), day: d)) onChanged!(); }, icon: const Icon(Icons.edit_calendar_outlined, size: 18), label: const Text('Request correction')),
+        ),
       ]),
     );
   }
+
+  /// Something of this day is missing: late, short, loss of pay, absent, or the leaving time is not known.
+  bool get _missing => _v(d, 'late') > 0 || _v(d, 'lop') > 0 || (_v(d, 'remaining') > 0 && d['state'] == 'DONE') || d['state'] == 'INCOMPLETE' || d['status'] == 'ABSENT';
 
   /// A client visit of the day. Ran over its approved end: the time after it is loss of pay until the admin accepts more.
   Widget _visit(BuildContext context, Map v) {

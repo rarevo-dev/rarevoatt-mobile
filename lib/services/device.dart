@@ -2,6 +2,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'api.dart';
+import 'consent.dart';
 import 'platform.dart';
 import 'web_bridge.dart';
 
@@ -49,7 +50,7 @@ class Device {
     try {
       if (await Geolocator.isLocationServiceEnabled()) {
         var p = await Geolocator.checkPermission();
-        if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+        if (p == LocationPermission.denied && await locationDisclosed()) p = await Geolocator.requestPermission();
         if (p == LocationPermission.always || p == LocationPermission.whileInUse) {
           final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)));
           m['latitude'] = pos.latitude;

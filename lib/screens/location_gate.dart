@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../services/consent.dart';
 import '../services/platform.dart';
 import '../theme.dart';
 
@@ -74,6 +75,7 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
       return;
     }
     try {
+      if (!mounted || !await askLocationConsent(context)) return;
       if (gpsOff) { await Geolocator.openLocationSettings(); return; }
       if (approx) { await openAppSettings(); return; }
       var s = await Permission.locationWhenInUse.request();
@@ -109,7 +111,7 @@ class _LocationGateState extends State<LocationGate> with WidgetsBindingObserver
                   ? 'RarevoAtt needs your phone location turned on to record attendance at the office.'
                   : approx
                   ? 'Only your approximate location is allowed now. RarevoAtt needs the precise location to know when you are inside the office area.'
-                  : 'RarevoAtt records your check-in, breaks and check-out when you arrive at or leave the office, even when the app is closed. '
+                  : 'RarevoAtt collects location data to record your check-in, breaks and check-out when you arrive at or leave the office, even when the app is closed or not in use. '
                     'For this, location must be set to "Allow all the time". You only need to do this once.',
               textAlign: TextAlign.center, style: const TextStyle(color: C.muted),
             ),

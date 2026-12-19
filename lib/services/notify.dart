@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'ota.dart';
 import 'web_bridge.dart';
 
 /// Local notifications. Tapping an arrival / shift / check-out notification opens the Attendance tab.
@@ -52,7 +53,7 @@ class Notify {
     final android = plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     await android?.requestNotificationsPermission();
     // Android 14+: allow popping up over the lock screen (asked once; the user can change it in settings).
-    await android?.requestFullScreenIntentPermission().catchError((_) => false);
+    if (!isPlayStore) await android?.requestFullScreenIntentPermission().catchError((_) => false);
     await plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()?.requestPermissions(alert: true, sound: true, badge: true);
   }
 

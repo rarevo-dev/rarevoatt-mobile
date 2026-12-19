@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api.dart';
+import '../services/consent.dart';
 import '../services/device.dart';
 import '../services/platform.dart';
 import '../services/web_bridge.dart';
@@ -21,6 +22,8 @@ class _LoginScreenState extends State<LoginScreen> {
   String? error;
 
   Future<void> login() async {
+    await askLocationConsent(context); // before Android asks; "Not now" still logs in, without the location
+    if (!mounted) return;
     setState(() { busy = true; error = null; });
     try {
       // Device details and location are recorded with every login (admins see them).
@@ -85,6 +88,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   FilledButton(onPressed: busy ? null : login, child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Login')),
                   const SizedBox(height: 12),
                   const Text('Your ID works on one device at a time (app or web app). After you log out, your admin must approve your next login. Your device and location are recorded when you log in or out.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
+                  const Center(child: TextButton(onPressed: openPrivacyPolicy, child: Text('Privacy policy', style: TextStyle(fontSize: 12)))),
                 ]),
               ),
             ),

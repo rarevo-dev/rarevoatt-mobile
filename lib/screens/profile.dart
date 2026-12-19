@@ -7,8 +7,13 @@ import '../services/api.dart';
 import '../services/device.dart';
 import '../services/geofence.dart';
 import '../services/outbox.dart';
+import '../services/consent.dart';
+import '../services/ota.dart';
+import '../services/platform.dart';
 import '../services/updater.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import '../theme.dart';
+import 'corrections.dart';
 import 'login.dart';
 import 'visits.dart';
 import 'period_card.dart';
@@ -29,6 +34,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.initState();
     Api.getCached('/auth/me').then((r) => mounted ? setState(() => me = r.$1) : null).catchError((_) {});
     PackageInfo.fromPlatform().then((i) => setState(() => version = '${i.version} (${i.buildNumber})'));
+  }
+
+  /// Battery saving stops the arrival detection on many phones; only the phone's settings can switch it off.
+  Future<void> background() async {
+    final go = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+          shape: const RoundedRectangleBorder(borderRadius: r6),
+          title: const Text('Work in the background'),
+          content: const Text('So that arriving at and leaving the office is detected when the app is closed:\n\n1. Open the app settings\n2. Battery: choose "Unrestricted"\n3. Location: choose "Allow all the time"'),
+          actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Open settings'))],
+        ));
+    if (go == true) await openAppSettings();
   }
 
   Future<void> logout() async {
@@ -88,9 +104,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const Divider(height: 1),
             _tile(Icons.business_center_outlined, 'Client visits', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisitsScreen()))),
             const Divider(height: 1),
+            _tile(Icons.edit_calendar_outlined, 'Time corrections', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CorrectionsScreen()))),
+            const Divider(height: 1),
             _tile(Icons.lock_outline, 'Change password', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePasswordScreen()))),
             const Divider(height: 1),
-            _tile(Icons.system_update_outlined, 'Check for updates', () => Updater.check(context)),
+            _tile(Icons.system_update_outlined, 'Check for updates', () => isPlayStore ? Updater.openStore() : Updater.check(context)),
+            if (!isWeb) ...[const Divider(height: 1), _tile(Icons.battery_saver_outlined, 'Work in the background (battery)', background)],
+            const Divider(height: 1),
+            _tile(Icons.privacy_tip_outlined, 'Privacy policy', openPrivacyPolicy),
             const Divider(height: 1),
             _tile(Icons.logout, 'Log out', logout, color: C.danger),
           ])),

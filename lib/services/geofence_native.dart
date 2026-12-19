@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'day_state.dart';
 import 'notify.dart';
+import 'ota.dart';
 import 'outbox.dart';
 import 'zone.dart';
 
@@ -328,7 +329,7 @@ class GeofenceService {
   /// Android's battery saver stops background detection on many phones. Asks once every 3 days until it is allowed.
   static Future<void> askBattery() async {
     try {
-      if (!Platform.isAndroid || await Permission.ignoreBatteryOptimizations.isGranted) return;
+      if (!Platform.isAndroid || isPlayStore || await Permission.ignoreBatteryOptimizations.isGranted) return;
       final prefs = await SharedPreferences.getInstance();
       final last = DateTime.tryParse(prefs.getString('batteryAsked') ?? '');
       if (last != null && DateTime.now().difference(last).inDays < 3) return;

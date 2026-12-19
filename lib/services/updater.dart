@@ -1,19 +1,26 @@
 import 'package:flutter/material.dart';
-import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme.dart';
 import 'api.dart';
+import 'ota.dart';
 import 'platform.dart';
 
 /// Checks the server for a newer build and shows an in-app update popup.
 /// Android: downloads the APK inside the app and opens the system installer.
+/// Google Play version: the Play Store does the updates, see [openStore].
 /// iOS: opens the TestFlight / App Store link (Apple does not allow in-app installs).
 class Updater {
   static bool _shown = false;
 
+  /// Google Play version: the app's page in the Play Store, where "Update" is shown when there is one.
+  static Future<void> openStore() async {
+    final id = (await PackageInfo.fromPlatform()).packageName;
+    await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$id'), mode: LaunchMode.externalApplication);
+  }
+
   static Future<void> check(BuildContext context) async {
-    if (_shown || isWeb) return; // the web app always loads the latest version
+    if (_shown || isWeb || isPlayStore) return; // the web app always loads the latest version; the Play Store updates its own
     try {
       final info = await PackageInfo.fromPlatform();
       final r = await Api.get('/app/latest', {'platform': platformName(), 'build': info.buildNumber});
@@ -44,19 +51,9 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     }
     setState(() { progress = 0; error = null; });
     try {
-      OtaUpdate().execute(url, destinationFilename: 'rarevoatt-${widget.r['version']}.apk').listen((e) {
-        if (!mounted) return;
-        switch (e.status) {
-          case OtaStatus.DOWNLOADING:
-            setState(() => progress = (double.tryParse(e.value ?? '') ?? 0) / 100);
-          case OtaStatus.INSTALLING:
-            setState(() => progress = 1);
-          case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
-            setState(() { progress = null; error = 'Allow "Install unknown apps" for RarevoAtt in Settings, then try again.'; });
-          default:
-            if (e.status.toString().contains('ERROR')) setState(() { progress = null; error = 'Update failed. Please try again.'; });
-        }
-      });
+      installApk(url, 'rarevoatt-${widget.r['version']}.apk',
+          progress: (v) { if (mounted) setState(() => progress = v); },
+          failed: (m) { if (mounted) setState(() { progress = null; error = m; }); });
     } catch (e) {
       setState(() { progress = null; error = 'Update failed: $e'; });
     }
