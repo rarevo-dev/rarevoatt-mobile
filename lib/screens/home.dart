@@ -6,6 +6,7 @@ import '../services/web_push.dart';
 import '../theme.dart';
 import 'notifications.dart';
 import 'greeting.dart' show eventIcon;
+import 'period_card.dart';
 import 'widgets.dart';
 
 final tFmt = DateFormat('hh:mm a');
@@ -23,6 +24,7 @@ class HomeScreenState extends State<HomeScreen> {
   List history = [];
   int unread = 0;
   String? error;
+  final monthKey = GlobalKey<PeriodCardState>();
 
   @override
   void initState() {
@@ -38,6 +40,7 @@ class HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> load() async {
+    monthKey.currentState?.load();
     try {
       final r = await Future.wait([Api.getCached('/auth/me'), Api.getCached('/me/attendance/today'), Api.getCached('/me/attendance/history')]);
       final ls = await Api.getCached('/leave/summary').catchError((_) => (null, true));
@@ -99,7 +102,7 @@ class HomeScreenState extends State<HomeScreen> {
             Row(children: [
               _stat('Check-in', fmtT(rec?['checkIn'])),
               _stat('Check-out', fmtT(rec?['checkOut'])),
-              _stat('Worked', minH(worked)),
+              _stat('Worked', hText(worked is num ? worked.round() : 0)),
             ]),
             if (WorkRing.of(today) case final ring?) ...[const SizedBox(height: 16), ring],
             if (day != null) ...[const SizedBox(height: 14), DayStrip(day)],
@@ -108,7 +111,7 @@ class HomeScreenState extends State<HomeScreen> {
             FilledButton.icon(
               onPressed: () => widget.goTo(1),
               icon: const Icon(Icons.fingerprint, size: 20),
-              label: Text(rec?['checkIn'] == null ? 'Check in' : rec['checkOut'] == null ? 'Check out' : 'View attendance'),
+              label: Text(rec?['checkIn'] == null ? 'Check in' : rec['checkOut'] == null ? 'Check out' : today?['checkInAgain'] == true ? 'Check in again' : 'View attendance'),
             ),
           ])),
           const SizedBox(height: 12),
@@ -122,6 +125,8 @@ class HomeScreenState extends State<HomeScreen> {
             child: _shortcut(Icons.home_work_outlined, 'Work from home this month: ${wfh!['used']}${wfh!['limit'] != null ? ' / ${wfh!['limit']}' : ''}${(wfh!['pending'] ?? 0) > 0 ? ' (${wfh!['pending']} waiting)' : ''}', null),
           ),
           ..._events(),
+          const SectionTitle('My month'),
+          PeriodCard(key: monthKey),
           SectionTitle('Recent attendance', trailing: TextButton(onPressed: () => widget.goTo(2), child: const Text('See all'))),
           Box(padding: EdgeInsets.zero, child: history.isEmpty
               ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No attendance yet', style: TextStyle(color: C.muted))))

@@ -92,6 +92,7 @@ class ZoneWatch {
       await Outbox.flush();
       final r = await Api.zone(lat: p.latitude, lng: p.longitude, bssid: (await OfficeWifi.read()).bssid, accuracy: p.accuracy, mocked: p.isMocked);
       final action = r is Map ? r['action'] : null;
+      if (action == 'ask_check_in') _onArrived?.call(); // back after checking out: show the check-in popup
       if ('$action'.startsWith('confirming')) {
         // Not decided yet: look again in a minute.
         _inside = was;

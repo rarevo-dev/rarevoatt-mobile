@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
 import '../services/day_state.dart';
+import '../services/notify.dart';
 import '../services/outbox.dart';
 import '../services/platform.dart';
 import '../services/verify.dart';
@@ -72,7 +73,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       // Auto prompt when the app opens and the employee is not checked in yet:
       // at the office (GPS or office WiFi), opened by the "joined office WiFi" shortcut, or special access in shift time.
       final atOffice = onWifi || (distance != null && distance! <= 0);
-      if (!_autoPrompted && !wfh && nextType == 'CHECK_IN' && (atOffice || _fromShortcut || (anywhere && _shiftNear)) && mounted) {
+      if (!_autoPrompted && !wfh && nextType == 'CHECK_IN' && (!_again || _awhileOut) && (atOffice || _fromShortcut || (anywhere && _shiftNear)) && mounted) {
         _autoPrompted = true;
         _fromShortcut = false;
         prompt('CHECK_IN', reason: !atOffice && anywhere ? 'shift_start' : 'arrived');
@@ -132,7 +133,20 @@ class AttendanceScreenState extends State<AttendanceScreen> {
   Map? get office => data?['office'];
   bool get _checkedIn => rec?['checkIn'] != null || pendingToday.contains('CHECK_IN');
   bool get _checkedOut => rec?['checkOut'] != null || pendingToday.contains('CHECK_OUT');
-  String get nextType => !_checkedIn ? 'CHECK_IN' : (!_checkedOut ? 'CHECK_OUT' : 'DONE');
+  /// The shift has ended (by the phone's clock, so it is right while the app stays open).
+  bool get _shiftOver => DayState(null, data?['shift'], false, false).afterShiftEnd(DateTime.now());
+  int? get _maxCheckIns => (data?['checkInsMax'] as num?)?.round();
+  bool get _limitReached => _maxCheckIns != null && ((data?['checkInsUsed'] as num?) ?? 0) >= _maxCheckIns!;
+
+  /// Checked out before the shift ended: the next step is to check in again. Additional hours only start after the shift.
+  bool get _again => _checkedIn && _checkedOut && !inExtra && !_shiftOver && data?['shift'] != null;
+  String get nextType => !_checkedIn ? 'CHECK_IN' : !_checkedOut ? 'CHECK_OUT' : _again ? (_limitReached ? 'LIMIT' : 'CHECK_IN') : 'DONE';
+
+  /// Not right after pressing Check out at the desk.
+  bool get _awhileOut {
+    final t = DateTime.tryParse(rec?['checkOut'] ?? '');
+    return t != null && DateTime.now().difference(t).inMinutes >= 5;
+  }
 
   /// Live status for the admin dashboard (reached office / verifying). Best effort: never blocks the employee.
   void _presence(String stage, {String? method}) {
@@ -201,8 +215,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     final office = office0?['name'] ?? 'the office';
     final arr = arrivedAt;
     final shiftStart = data?['shift']?['startTime'] as String?;
-    final title = reason == 'shift_start' ? 'Your shift has started' : 'You are at $office';
-    final body = reason == 'shift_start'
+    final again = _again;
+    final title = again ? 'You are back at $office' : reason == 'shift_start' ? 'Your shift has started' : 'You are at $office';
+    final body = !again && data?['onLeave'] == true ? 'You are on leave today. If you check in and work, the day counts as present and your leave is given back. Check in now?' : again ? 'You checked out at ${fmtT(rec?['checkOut'])}. Check in again to continue your shift?' : reason == 'shift_start'
         ? 'Shift time ${shiftStart ?? ''}. Check in now?'
         : arr != null ? 'You arrived at ${fmtT(arr.toIso8601String())}. That time will be your check-in time. Check in now?' : 'Check in now?';
     final ok = await showDialog<bool>(
@@ -215,7 +230,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         content: Text(body, textAlign: TextAlign.center),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
-          FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.login, size: 18), label: const Text('Check in')),
+          FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.login, size: 18), label: Text(again ? 'Check in again' : 'Check in')),
         ],
       ),
     );
@@ -273,7 +288,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
 
   Future<void> punch([String? forced]) async {
     final type = forced ?? nextType;
-    if (type == 'DONE' || busy) return;
+    if (type == 'DONE' || type == 'LIMIT' || busy) return;
+    final again = type == 'CHECK_IN' && _again;
     final extra = type == 'EXTRA_IN' || type == 'EXTRA_OUT';
     setState(() { busy = true; step = 'Checking your location…'; });
     var verifying = false, submitted = false;
@@ -303,12 +319,11 @@ class AttendanceScreenState extends State<AttendanceScreen> {
         webauthn = who.webauthn;
         method = who.method;
       } else if (type == 'CHECK_OUT') {
-        final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
-              shape: const RoundedRectangleBorder(borderRadius: r6),
-              title: const Text('Check out now?'),
-              content: const Text('Confirm you are done for the day.'),
-              actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Check out'))],
-            ));
+        // Today's numbers up to this minute: is there still time to make up?
+        final now = await Api.getCached('/me/attendance/today').catchError((_) => (data, true));
+        if (!mounted) return;
+        final d = now.$1?['day'] as Map?, worked = (d?['workMinutes'] as num?)?.round() ?? 0, left = ((d?['targetMinutes'] as num?)?.round() ?? 0) - worked;
+        final ok = await showDialog<bool>(context: context, builder: (c) => CheckOutDialog(worked: worked, left: left, late: (rec?['lateMinutes'] as num?)?.round() ?? 0, atOffice: onWifi || (distance != null && distance! <= 0), canCover: data?['rules']?['lateCoverEvening'] != false));
         if (ok != true) return;
       }
       setState(() => step = 'Submitting…');
@@ -319,10 +334,14 @@ class AttendanceScreenState extends State<AttendanceScreen> {
       const labels = {'CHECK_IN': 'Check-in', 'CHECK_OUT': 'Check-out', 'EXTRA_IN': 'Additional hours start', 'EXTRA_OUT': 'Additional hours end'};
       toast(context, saved
           ? 'No internet. ${labels[type]} saved on your phone with its time and will be sent automatically.'
-          : type == 'CHECK_IN' ? 'Checked in successfully' : type == 'EXTRA_IN' ? 'Additional hours started' : type == 'EXTRA_OUT' ? 'Additional hours ended' : 'Checked out successfully');
+          : again ? 'Checked in again' : type == 'CHECK_IN' ? 'Checked in successfully' : type == 'EXTRA_IN' ? 'Additional hours started' : type == 'EXTRA_OUT' ? 'Additional hours ended' : 'Checked out successfully');
       await load();
       await Reminders.sync();
       widget.onChanged();
+      final late = (rec?['lateMinutes'] as num?)?.round() ?? 0;
+      if (type == 'CHECK_IN' && !again && !saved && late > 0 && data?['rules']?['lateCoverEvening'] != false) {
+        await Notify.show(7, 'You are ${hText(late)} late', 'Stay ${hText(late)} longer after your shift (until 12 am) and today counts as a full day.');
+      }
     } catch (e) {
       submitted = false;
       if (mounted) toast(context, e.toString(), error: true);
@@ -458,7 +477,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Text(type == 'DONE' ? 'You are done for today' : type == 'CHECK_IN' ? 'Ready to check in' : 'You are checked in', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            Text(type == 'DONE' ? 'You are done for today' : type == 'LIMIT' ? 'No check-in left today' : _again ? 'You are checked out' : type == 'CHECK_IN' ? 'Ready to check in' : 'You are checked in', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(
               office == null ? 'No office assigned. Contact your admin.'
@@ -472,13 +491,15 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               style: TextStyle(color: inside ? C.primary : C.muted),
             ),
             const SizedBox(height: 16),
-            if (type != 'DONE')
+            if (type == 'LIMIT') Text('Your company allows $_maxCheckIns check-in${_maxCheckIns == 1 ? '' : 's'} a day. Ask your admin if you need to continue.', textAlign: TextAlign.center, style: const TextStyle(color: C.warning)),
+            if (type != 'DONE' && type != 'LIMIT')
               FilledButton.icon(
                 onPressed: busy || office == null ? null : punch,
                 icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Icon(type == 'CHECK_IN' ? Icons.login : Icons.logout, size: 20),
-                label: Text(busy ? step : type == 'CHECK_IN' ? 'Check in' : 'Check out'),
+                label: Text(busy ? step : _again ? 'Check in again' : type == 'CHECK_IN' ? 'Check in' : 'Check out'),
               ),
-            if (type == 'DONE')
+            if (_again && _maxCheckIns != null && type != 'LIMIT') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${_maxCheckIns! - ((data?['checkInsUsed'] as num?)?.round() ?? 0)} of $_maxCheckIns check-ins left today', style: const TextStyle(color: C.muted, fontSize: 12))),
+            if (type == 'DONE' && (_shiftOver || inExtra)) // additional hours: only after the shift
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: inExtra
@@ -493,7 +514,8 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               const SizedBox(height: 6),
               TextButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisitsScreen())), icon: const Icon(Icons.business_center_outlined, size: 18), label: const Text('Client visit')),
             ],
-            if (arrivedAt != null && type == 'CHECK_IN') Padding(padding: const EdgeInsets.only(top: 8), child: Text('Arrival recorded at ${fmtT(arrivedAt!.toIso8601String())}. This time will be used.', textAlign: TextAlign.center, style: const TextStyle(color: C.primary, fontSize: 13))),
+            if (data?['onLeave'] == true && type == 'CHECK_IN' && !_again) const Padding(padding: EdgeInsets.only(top: 8), child: Text('You are on leave today. Working today gives the leave back.', textAlign: TextAlign.center, style: TextStyle(color: C.leave, fontSize: 13))),
+            if (arrivedAt != null && type == 'CHECK_IN' && !_again) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Arrival recorded at ${fmtT(arrivedAt!.toIso8601String())}. This time will be used.', textAlign: TextAlign.center, style: const TextStyle(color: C.primary, fontSize: 13))),
             TextButton.icon(onPressed: () => locate(), icon: const Icon(Icons.my_location, size: 16), label: const Text('Refresh location')),
           ])),
           const SectionTitle('Today'),
@@ -539,11 +561,34 @@ class AttendanceScreenState extends State<AttendanceScreen> {
             ])),
           ],
           const SizedBox(height: 10),
-          Text('Leaving the office checks you out, coming back checks you in again and asks for your fingerprint, face or a selfie. Approved client visits count as work. Steps out shorter than ${data?['rules']?['exitGraceMinutes'] ?? 15} min are ignored. Your allowed break is ${data?['rules']?['breakMinutes'] ?? 60} min a day${data?['rules']?['breakPaid'] == false ? ' (not counted as work)' : ''}. Your shift completes by itself at its end time; time you stay longer is counted until you leave.', style: const TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
+          Text('Leaving the office checks you out, coming back during your shift checks you in again and asks for your fingerprint, face or a selfie. Approved client visits count as work. Steps out shorter than ${data?['rules']?['exitGraceMinutes'] ?? 15} min are ignored. Your allowed break is ${data?['rules']?['breakMinutes'] ?? 60} min a day${data?['rules']?['breakPaid'] == false ? ' (not counted as work)' : ''}. Your shift completes by itself at its end time; time you stay longer is counted until you leave.', style: const TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
           const SizedBox(height: 6),
           const Text('Arrival is detected automatically when you reach the office. Your arrival time is saved and you confirm with fingerprint, face or a selfie.', style: TextStyle(color: C.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
       ),
+    );
+  }
+}
+
+/// Check out? At the office with hours still missing it first offers to stay and make them up today.
+class CheckOutDialog extends StatelessWidget {
+  final int worked, left, late;
+  final bool atOffice, canCover;
+  const CheckOutDialog({super.key, required this.worked, required this.left, required this.late, required this.atOffice, required this.canCover});
+  @override
+  Widget build(BuildContext context) {
+    final offer = left > 0 && atOffice && canCover;
+    return AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: r6),
+      icon: offer ? const Icon(Icons.more_time, color: C.warning, size: 36) : null,
+      title: Text(offer ? 'Stay ${hText(left)} more?' : 'Check out now?', textAlign: offer ? TextAlign.center : null),
+      content: Text(offer
+          ? 'You have worked ${hText(worked)} today${late > 0 ? ' and came ${hText(late)} late' : ''}. If you stay ${hText(left)} more (until 12 am), it covers the missing time and today counts as a full day.'
+          : left > 0 ? 'You have worked ${hText(worked)}. ${hText(left)} of today is still missing.' : 'You have completed your hours for today.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, true), child: Text(offer ? 'Check out anyway' : 'Check out')),
+        offer ? FilledButton(onPressed: () => Navigator.pop(context, false), child: const Text('Stay')) : TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+      ],
     );
   }
 }

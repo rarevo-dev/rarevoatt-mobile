@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/api.dart';
+import '../services/day_state.dart';
 import '../theme.dart';
 import 'home.dart' show fmtT;
+import 'day_card.dart';
 import 'widgets.dart';
 import 'greeting.dart' show eventIcon;
 
@@ -16,7 +18,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime sel = DateTime.now();
   Map? data;
-  Map? report; // the month in numbers, from the server's monthly report
+  Map? report; // every day's hours, from the server's monthly report (the totals are on Home)
 
   @override
   void initState() {
@@ -107,10 +109,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
               Row(mainAxisSize: MainAxisSize.min, children: [Container(width: 7, height: 7, decoration: const BoxDecoration(color: C.warning, shape: BoxShape.circle)), const SizedBox(width: 5), const Text('Event', style: TextStyle(fontSize: 12, color: C.muted))]),
             ]),
           ])),
-          if (report?['totals'] != null) ...[
-            SectionTitle('${DateFormat('MMMM').format(month)} in numbers'),
-            Box(child: MonthTotals(report!['totals'] as Map)),
-          ],
           SectionTitle(DateFormat('EEEE, d MMMM').format(sel)),
           for (final e in _events(sk)) Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -124,27 +122,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ])),
           ),
           if (_hol(sk) != null && st != 'HOLIDAY') Padding(padding: const EdgeInsets.only(bottom: 8), child: Box(child: Row(children: [const Text('🎊', style: TextStyle(fontSize: 22)), const SizedBox(width: 10), Expanded(child: Text('Holiday: ${_hol(sk)!['name']}', style: const TextStyle(fontWeight: FontWeight.w600)))]))),
+          if (_day(sk) case final d? when d['state'] != 'NONE') Padding(padding: const EdgeInsets.only(bottom: 8), child: DayCard({...d, 'breakMinutes': r?['breakMinutes'] ?? d['breakMinutes']})),
           Box(child: st == null
               ? Text(sel.weekday == DateTime.sunday ? 'Sunday: weekly off' : 'No attendance recorded', style: const TextStyle(color: C.muted))
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   StatusBadge(st),
                   const SizedBox(height: 8),
-                  KV('Check-in', fmtT(r?['checkIn'])),
-                  KV('Check-out', fmtT(r?['checkOut'])),
-                  KV('Total working hours', minH(r?['workMinutes'])),
-                  KV('Break', fmtMin(r?['breakMinutes'])),
-                  if (_day(sk) case final d?) ...[
-                    KV('Required hours', hSigned(d['scheduled'])),
-                    KV('Late at arrival', hSigned(d['late'])),
-                    KV('Remaining hours', hSigned(d['remaining'])),
-                    KV('Extra hours', '${hSigned(d['extra'])}${(d['extraPending'] as num) > 0 ? ' (${hSigned(d['extraPending'])} waiting)' : ''}'),
-                    KV('Balance', hSigned(d['balance'], plus: true)),
-                    if ((d['lop'] as num) > 0) KV('Loss of pay', hSigned(d['lop'])),
-                  ] else KV('Late by', minH(r?['lateMinutes'])),
+                  if (_day(sk) == null) ...[KV('Check-in', fmtT(r?['checkIn'])), KV('Check-out', fmtT(r?['checkOut'])), KV('Total working hours', minH(r?['workMinutes'])), KV('Late by', minH(r?['lateMinutes']))],
                   KV('Verification', r?['verifyStatus'] == null ? '–' : statusLabel(r!['verifyStatus'])),
                   if (_hol(sk) != null) KV('Holiday', _hol(sk)!['name']),
                   if (((r?['parts'] as List?) ?? const []).isNotEmpty) DayParts(r!['parts'] as List),
-                  if (_leave(sk) != null) KV(_leave(sk)!['half'] != null ? 'Half-day leave (${_leave(sk)!['half'] == 'FIRST' ? 'morning' : 'afternoon'})' : _leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
+                  if (_leave(sk) != null) KV(_leave(sk)!['half'] != null ? 'Leave: ${DayState.leaveText(_leave(sk)!)}' : _leave(sk)!['kind'] == 'WFH' ? 'Work from home' : _leave(sk)!['kind'] == 'EXTRA' ? 'Extra leave' : 'Leave', _leave(sk)!['kind'] == 'WFH' ? 'Approved' : (_leave(sk)!['leaveType']?['name'] ?? 'Leave')),
                 ])),
         ]),
       ),

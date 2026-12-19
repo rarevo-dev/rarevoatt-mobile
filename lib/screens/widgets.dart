@@ -50,7 +50,8 @@ String hSigned(num m, {bool plus = false}) {
 /// The employee's month in numbers, the same as in the admin's monthly report.
 class MonthTotals extends StatelessWidget {
   final Map totals;
-  const MonthTotals(this.totals, {super.key});
+  final String? joined; // joined in this month: counted from that day
+  const MonthTotals(this.totals, {super.key, this.joined});
   @override
   Widget build(BuildContext context) {
     num v(String k) => (totals[k] as num?) ?? 0;
@@ -60,15 +61,20 @@ class MonthTotals extends StatelessWidget {
           child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: C.muted, fontSize: 13))), Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: c))]),
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (joined != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('You joined on ${DateFormat('d MMMM').format(DateTime.parse(joined!))}. This month counts from that day.', style: const TextStyle(color: Color(0xFF2F7FC1), fontSize: 12))),
       Text('${v('present')} present · ${v('absent')} absent · ${v('lateDays')} late · ${v('halfDays')} half day${v('halfDays') == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
       const SizedBox(height: 4),
       row('Total hours', hSigned(v('scheduled'))),
       row('Worked hours', hSigned(v('worked'))),
+      row('   In the shift', hSigned(v('inShift'))),
+      row('   After the shift', hSigned(v('afterShift'))),
+      if (v('present') > 0) row('Average per day', hSigned(v('worked') / v('present'))),
+      row('Late hours', hSigned(v('late')), v('late') > 0 ? C.warning : C.text),
       row('Remaining hours', hSigned(v('remaining')), v('remaining') > 0 ? C.danger : C.text),
       row('Extra hours', hSigned(v('extra')), v('extra') > 0 ? C.primary : C.text),
       if (v('extraPending') > 0) row('Extra waiting for approval', hSigned(v('extraPending')), C.warning),
       row('Final hours', hSigned(v('balance'), plus: true), sign(v('balance'))),
-      row('Loss of pay', hSigned(v('lop')), v('lop') > 0 ? C.danger : C.text),
+      row('LOP hours', hSigned(v('lop')), v('lop') > 0 ? C.danger : C.text),
       if (v('incomplete') > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${v('incomplete')} day${v('incomplete') == 1 ? '' : 's'} without a sure check-out not counted yet. Ask your admin to correct ${v('incomplete') == 1 ? 'it' : 'them'}.', style: const TextStyle(color: C.warning, fontSize: 12))),
     ]);
   }
@@ -140,7 +146,8 @@ String hText(int m) => m < 60 ? '${m}m' : '${m ~/ 60}h${m % 60 > 0 ? ' ${m % 60}
 class WorkRing extends StatelessWidget {
   final int worked, target, late;
   final bool coverLate; // late time can be made up by staying on
-  const WorkRing({super.key, required this.worked, required this.target, this.late = 0, this.coverLate = true});
+  final int? afterShift; // worked after the shift end (null: not known)
+  const WorkRing({super.key, required this.worked, required this.target, this.late = 0, this.coverLate = true, this.afterShift});
 
   /// From /me/attendance/today. Null when the server sent neither today's numbers nor the rules.
   static Widget? of(Map? today) {
@@ -152,6 +159,7 @@ class WorkRing extends StatelessWidget {
       target: target,
       late: (today?['record']?['lateMinutes'] as num?)?.round() ?? 0,
       coverLate: rules?['lateCoverEvening'] != false,
+      afterShift: (day?['afterShift'] as num?)?.round(),
     );
   }
 
@@ -179,6 +187,7 @@ class WorkRing extends StatelessWidget {
       const SizedBox(width: 16),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         line('Worked', hText(worked)),
+        if (afterShift != null) ...[line('  In shift', hText(worked - afterShift!)), line('  After shift', hText(afterShift!))],
         line('Needed', hText(target)),
         if (extra > 0) line('Extra', '+${hText(extra)}', C.warning) else line('Left', left == 0 ? 'Done' : hText(left), left == 0 ? C.primary : C.text),
         if (late > 0) line('Late', hText(late), full && coverLate ? C.muted : C.warning),

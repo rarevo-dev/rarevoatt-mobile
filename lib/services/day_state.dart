@@ -69,6 +69,23 @@ class DayState {
     return ('${t(s)} – ${t(mid)}', '${t(mid)} – ${t(e)}');
   }
 
+  /// "14:00" as "2:00 PM".
+  static String clock(String hm) => fmt(_hm(hm));
+
+  /// What a leave request is on one day, e.g. "Evening, 2:00 PM – 6:00 PM (4h)". Empty when the server sent no times.
+  static String leaveText(Map r) {
+    final t = r['time'] as Map?, part = switch (r['half']) { 'FIRST' => 'Morning, ', 'SECOND' => 'Evening, ', 'HOURS' => '', _ => 'Full day, ' };
+    if (t == null) return r['half'] == 'HOURS' && r['leaveFrom'] != null ? '${clock(r['leaveFrom'])} – ${clock(r['leaveTo'])}' : part.replaceAll(', ', '');
+    final m = (t['minutes'] as num).round();
+    return '$part${clock(t['from'])} – ${clock(t['to'])} (${m ~/ 60}h${m % 60 > 0 ? ' ${m % 60}m' : ''})';
+  }
+
+  /// Length of half a shift, in minutes.
+  static int halfMinutes(Map? shift) {
+    final s = _hm(shift?['startTime'] ?? '09:30'), e0 = _hm(shift?['endTime'] ?? '18:30'), e = e0 <= s ? e0 + 1440 : e0;
+    return ((e - s) / 2).round();
+  }
+
   static String fmt(int minutes) {
     final h = minutes ~/ 60, m = minutes % 60;
     return '${h % 12 == 0 ? 12 : h % 12}:${m.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';

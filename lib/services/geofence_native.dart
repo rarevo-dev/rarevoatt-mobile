@@ -180,12 +180,17 @@ Future<String?> _zone(DateTime at, double? lat, double? lng, {bool fix = true, P
     switch (action) {
       case 'break_start': await Notify.show(2, 'Left the office at $t', 'Coming back checks you in again automatically.'); break;
       case 'break_end': if (!confirm) await Notify.show(2, 'Checked in again at $t', 'Welcome back.'); break;
+      case 'ask_check_in':
+        await Notify.popup(1, 'You are back at the office', 'Check in again to continue your shift.', payload: 'arrived');
+        IsolateNameServer.lookupPortByName(uiPortName)?.send('arrived');
+        break;
+      case 'limit': await Notify.show(8, 'No check-in left today', 'You have used all check-ins your company allows in a day. Ask your admin.'); break;
       case 'checked_out': await Notify.show(4, 'Checked out automatically at $t', 'You left the office after your shift. Have a good evening!'); break;
       case 'extra_start': if (!confirm) await Notify.show(4, 'Extra hours started at $t', 'You are back in the office after your shift.'); break;
       case 'extra_end': await Notify.show(4, 'Extra hours recorded', 'You left the office at $t.'); break;
     }
     if (confirm) {
-      await Notify.popup(5, 'You are back at $t', 'Confirm with fingerprint, face or selfie. Your time is already counting.', payload: 'return');
+      await Notify.popup(5, 'Check in: you are back at the office', 'Back at $t. Confirm with fingerprint, face or selfie. Your time is already counting.', payload: 'return');
       IsolateNameServer.lookupPortByName(uiPortName)?.send('return');
     }
   } on OfflineException {
