@@ -8,7 +8,6 @@ import '../services/device.dart';
 import '../services/geofence.dart';
 import '../services/outbox.dart';
 import '../services/consent.dart';
-import '../services/ota.dart';
 import '../services/platform.dart';
 import '../services/updater.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
@@ -108,7 +107,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const Divider(height: 1),
             _tile(Icons.lock_outline, 'Change password', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePasswordScreen()))),
             const Divider(height: 1),
-            _tile(Icons.system_update_outlined, 'Check for updates', () => isPlayStore ? Updater.openStore() : Updater.check(context)),
+            _tile(Icons.system_update_outlined, 'Check for updates', () => Updater.check(context, asked: true)),
             if (!isWeb) ...[const Divider(height: 1), _tile(Icons.battery_saver_outlined, 'Work in the background (battery)', background)],
             const Divider(height: 1),
             _tile(Icons.privacy_tip_outlined, 'Privacy policy', openPrivacyPolicy),

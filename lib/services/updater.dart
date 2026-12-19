@@ -8,7 +8,7 @@ import 'platform.dart';
 
 /// Checks the server for a newer build and shows an in-app update popup.
 /// Android: downloads the APK inside the app and opens the system installer.
-/// Google Play version: the Play Store does the updates, see [openStore].
+/// Google Play version: Google's own update popup, see tool/play/ota.dart.
 /// iOS: opens the TestFlight / App Store link (Apple does not allow in-app installs).
 class Updater {
   static bool _shown = false;
@@ -19,8 +19,10 @@ class Updater {
     await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$id'), mode: LaunchMode.externalApplication);
   }
 
-  static Future<void> check(BuildContext context) async {
-    if (_shown || isWeb || isPlayStore) return; // the web app always loads the latest version; the Play Store updates its own
+  /// [asked]: the employee tapped "Check for updates".
+  static Future<void> check(BuildContext context, {bool asked = false}) async {
+    if (isPlayStore) return _checkPlay(context, asked);
+    if (_shown || isWeb) return; // the web app always loads the latest version
     try {
       final info = await PackageInfo.fromPlatform();
       final r = await Api.get('/app/latest', {'platform': platformName(), 'build': info.buildNumber});
@@ -28,6 +30,18 @@ class Updater {
       _shown = true;
       await showDialog(context: context, barrierDismissible: r['mandatory'] != true, builder: (_) => _UpdateDialog(r: r, current: info.version));
     } catch (_) {}
+  }
+
+  static Future<void> _checkPlay(BuildContext context, bool asked) async {
+    if (_shown && !asked) return;
+    _shown = true;
+    var mandatory = false;
+    try {
+      final build = (await PackageInfo.fromPlatform()).buildNumber;
+      mandatory = (await Api.get('/app/latest', {'platform': platformName(), 'build': build}))['mandatory'] == true;
+    } catch (_) {}
+    if (!context.mounted) return;
+    if (!await storeUpdate(context, mandatory: mandatory) && asked) await openStore();
   }
 }
 

@@ -9,6 +9,7 @@ import '../services/geofence.dart';
 import '../services/tracking.dart';
 import 'dart:async';
 import '../services/notify.dart';
+import '../services/ota.dart';
 import '../services/outbox.dart';
 import '../services/updater.dart';
 import 'attendance.dart';
@@ -105,7 +106,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   Future<void> _setup() async {
     await Notify.requestPermission();
-    if (mounted) await Updater.check(context);
+    if (mounted) {
+      final update = Updater.check(context);
+      if (!isPlayStore) await update; // the Play Store downloads while the app goes on
+    }
     if (mounted) await Greeting.maybeShow(context);
     if (isWeb) await WebPush.resubscribe();
     await _registerGeofence(); // the location permission itself is asked by LocationGate

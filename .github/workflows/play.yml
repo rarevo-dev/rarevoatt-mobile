@@ -39,6 +39,7 @@ jobs:
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=rarevoatt\nkeyPassword=%s\n' "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" > android/key.properties
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
+      - run: flutter test tool/play/update_test.dart
       - name: Build AAB
         env: { REF: '${{ inputs.ref || github.ref_name }}', BUILD: '${{ inputs.build }}' }
         run: |
