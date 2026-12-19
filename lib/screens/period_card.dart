@@ -106,7 +106,7 @@ class PeriodCardState extends State<PeriodCard> {
           _grid(days),
           const SizedBox(height: 6),
           const Wrap(spacing: 12, children: [_Key('Late', C.warning), _Key('LOP', C.danger), _Key('Extra', C.primary), Text('Tap a day to see it', style: TextStyle(color: C.muted, fontSize: 11))]),
-          if (day != null) DayCard(day),
+          if (day != null) DayCard(day, onChanged: load),
           const SizedBox(height: 16),
           HoursBars(
             bars: [for (final d in days) (label: period == 'week' ? DateFormat('E').format(DateTime.parse(d['date'])) : '${DateTime.parse(d['date']).day}', shift: _v(d, 'inShift'), after: _v(d, 'afterShift'), key: d['date'] as String)],
@@ -119,7 +119,7 @@ class PeriodCardState extends State<PeriodCard> {
         MonthTotals(t, joined: data!['joined'] as String?),
         if (period != 'year' && worked.isNotEmpty) TextButton(onPressed: () => setState(() => open = !open), child: Text(open ? 'Hide days' : 'See every day')),
         if (period != 'year' && open) ...[
-          for (final d in worked) DayCard(d, small: true),
+          for (final d in worked) DayCard(d, small: true, onChanged: load),
           const Padding(padding: EdgeInsets.only(top: 6), child: Text('Each day counts on its own: extra time covers missing time of the same day only.', style: TextStyle(color: C.muted, fontSize: 12))),
         ],
       ],

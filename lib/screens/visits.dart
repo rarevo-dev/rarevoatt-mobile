@@ -33,10 +33,13 @@ class _VisitsScreenState extends State<VisitsScreen> {
 
   String _hm(TimeOfDay t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-  Future<void> request() async {
-    var date = DateTime.now();
-    TimeOfDay? from, to;
-    final client = TextEditingController(), purpose = TextEditingController();
+  /// Ask for a visit, or change one ([old]).
+  Future<void> request([Map? old]) async {
+    DateTime at(String k) => DateTime.parse(old![k]).toLocal();
+    var date = old == null ? DateTime.now() : at('fromAt');
+    TimeOfDay? from = old == null ? null : TimeOfDay.fromDateTime(at('fromAt')), to = old == null ? null : TimeOfDay.fromDateTime(at('toAt'));
+    final approved = old?['status'] == 'APPROVED', week = DateTime.now().subtract(const Duration(days: 7)), firstDate = date.isBefore(week) ? date : week;
+    final client = TextEditingController(text: old?['client']), purpose = TextEditingController(text: old?['purpose']);
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -44,14 +47,14 @@ class _VisitsScreenState extends State<VisitsScreen> {
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) => Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Text('Request client visit', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              Text(old == null ? 'Request client visit' : 'Change client visit', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
-              const Text('Choose the hours you will be at the client. Your admin approves them.', style: TextStyle(color: C.muted, fontSize: 13)),
+              Text(approved ? 'This visit is approved. After you change it, your admin has to approve it again.' : 'Choose the hours you will be at the client. Your admin approves them.', style: const TextStyle(color: C.muted, fontSize: 13)),
               const SizedBox(height: 14),
               OutlinedButton.icon(
                 icon: const Icon(Icons.event, size: 18),
                 onPressed: () async {
-                  final d = await showDatePicker(context: ctx, initialDate: date, firstDate: DateTime.now().subtract(const Duration(days: 7)), lastDate: DateTime.now().add(const Duration(days: 90)));
+                  final d = await showDatePicker(context: ctx, initialDate: date, firstDate: firstDate, lastDate: DateTime.now().add(const Duration(days: 90)));
                   if (d != null) set(() => date = d);
                 },
                 label: Text(DateFormat('EEE, d MMM yyyy').format(date)),
@@ -73,68 +76,24 @@ class _VisitsScreenState extends State<VisitsScreen> {
               const SizedBox(height: 10),
               TextField(controller: purpose, maxLines: 2, decoration: const InputDecoration(labelText: 'Purpose (optional)')),
               const SizedBox(height: 14),
-              FilledButton(onPressed: from == null || to == null ? null : () => Navigator.pop(ctx, true), child: const Text('Send request')),
+              FilledButton(onPressed: from == null || to == null ? null : () => Navigator.pop(ctx, true), child: Text(old == null ? 'Send request' : 'Save changes')),
             ]),
           )),
     );
     if (ok != true || from == null || to == null) return;
     try {
-      await Api.post('/me/visits', {'date': DateFormat('yyyy-MM-dd').format(date), 'from': _hm(from!), 'to': _hm(to!), 'client': client.text.trim(), 'purpose': purpose.text.trim()});
+      final body = {'date': DateFormat('yyyy-MM-dd').format(date), 'from': _hm(from!), 'to': _hm(to!), 'client': client.text.trim(), 'purpose': purpose.text.trim()};
+      await (old == null ? Api.post('/me/visits', body) : Api.put('/me/visits/${old['id']}', body));
       if (!mounted) return;
-      toast(context, 'Visit request sent to your admin');
+      toast(context, old == null ? 'Visit request sent to your admin' : 'Changes sent to your admin');
       load();
     } catch (e) {
       if (mounted) toast(context, e.toString(), error: true);
     }
   }
 
-  /// The visit took longer than approved: ask for a later end time, right away or days later.
   Future<void> addExtra(Map v) async {
-    final end = DateTime.parse(v['toAt']).toLocal();
-    TimeOfDay? to;
-    final reason = TextEditingController();
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
-      builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
-        final mins = to == null ? 0 : to!.hour * 60 + to!.minute - end.hour * 60 - end.minute;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Add extra time', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text('${v['client']}, ${DateFormat('EEE, d MMM').format(end)}. Approved until ${DateFormat('hh:mm a').format(end)}. Once your admin accepts, the extra time counts in your working hours.', style: const TextStyle(color: C.muted, fontSize: 13)),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.schedule, size: 18),
-              onPressed: () async {
-                final t = await showTimePicker(context: ctx, initialTime: to ?? TimeOfDay(hour: end.hour < 23 ? end.hour + 1 : 23, minute: end.minute));
-                if (t != null) set(() => to = t);
-              },
-              label: Text(to == null ? 'When did the visit really end?' : 'Ended at ${to!.format(ctx)}'),
-            ),
-            if (to != null) Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(mins > 0 ? 'Extra time: ${hText(mins)}' : 'Choose a time after ${DateFormat('hh:mm a').format(end)}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: mins > 0 ? C.primary : C.danger)),
-            ),
-            const SizedBox(height: 10),
-            TextField(controller: reason, maxLines: 2, decoration: const InputDecoration(labelText: 'Reason (optional)')),
-            const SizedBox(height: 14),
-            FilledButton(onPressed: mins > 0 ? () => Navigator.pop(ctx, true) : null, child: const Text('Send request')),
-          ]),
-        );
-      }),
-    );
-    if (ok != true || to == null) return;
-    try {
-      await Api.post('/me/visits/${v['id']}/extra', {'to': _hm(to!), 'reason': reason.text.trim()});
-      if (!mounted) return;
-      toast(context, 'Extra time request sent to your admin');
-      load();
-    } catch (e) {
-      if (mounted) toast(context, e.toString(), error: true);
-    }
+    if (await askExtraTime(context, v, until: v['extraStatus'] == 'PENDING' ? DateTime.parse(v['extraTo']).toLocal() : null)) load();
   }
 
   Future<void> cancelExtra(Map v) async {
@@ -160,6 +119,7 @@ class _VisitsScreenState extends State<VisitsScreen> {
   }
 
   Future<void> cancel(Map v) async {
+    if (!await confirmCancel(context, 'Cancel this visit?', '${v['client']}: these hours will not count as a client visit.', 'Cancel visit')) return;
     try {
       await Api.delete('/me/visits/${v['id']}');
       load();
@@ -189,17 +149,23 @@ class _VisitsScreenState extends State<VisitsScreen> {
                       final st = v['status'] as String;
                       final extra = _extraLine(v, t), waiting = v['extraStatus'] == 'PENDING';
                       final canAdd = st == 'APPROVED' && !waiting && !DateTime.parse(v['fromAt']).isAfter(DateTime.now());
-                      return Box(child: Row(children: [
+                      final mine = st == 'PENDING' || (st == 'APPROVED' && DateTime.parse(v['fromAt']).isAfter(DateTime.now())); // theirs to change until it starts
+                      return Box(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(v['client'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
                           Text('${d.format(DateTime.parse(v['fromAt']).toLocal())}  ·  ${t.format(DateTime.parse(v['fromAt']).toLocal())} – ${t.format(DateTime.parse(v['toAt']).toLocal())}', style: const TextStyle(color: C.muted, fontSize: 13)),
                           if (v['adminNote'] != null) Text('Admin: ${v['adminNote']}', style: const TextStyle(fontSize: 12)),
                           if (extra != null) Padding(padding: const EdgeInsets.only(top: 2), child: extra),
+                          ChangedLine(v),
                         ])),
-                        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                          StatusBadge(st == 'PENDING' ? 'LATE' : st == 'APPROVED' ? 'PRESENT' : 'ABSENT', label: statusLabel(st)),
-                          if (st == 'PENDING') TextButton(onPressed: () => cancel(v), child: const Text('Cancel')),
+                        const SizedBox(width: 8),
+                        StatusBadge(st == 'PENDING' ? 'LATE' : st == 'APPROVED' ? 'PRESENT' : st == 'CANCELLED' ? 'OUT' : 'ABSENT', label: st == 'PENDING' ? 'Waiting' : statusLabel(st)),
+                      ]),
+                        if (mine || canAdd || waiting) Wrap(alignment: WrapAlignment.end, children: [
+                          if (mine) TextButton.icon(onPressed: () => request(v), icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')),
+                          if (mine) TextButton(onPressed: () => cancel(v), child: const Text('Cancel')),
                           if (canAdd) TextButton(onPressed: () => addExtra(v), child: const Text('Add extra time')),
+                          if (waiting) TextButton.icon(onPressed: () => addExtra(v), icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit extra')),
                           if (waiting) TextButton(onPressed: () => cancelExtra(v), child: const Text('Cancel extra')),
                         ]),
                       ]));
@@ -207,5 +173,55 @@ class _VisitsScreenState extends State<VisitsScreen> {
                   ),
       ),
     );
+  }
+}
+
+/// The visit took longer than approved: ask for a later end time, right away or days later. [until]: when they were back
+/// (or the shift end), offered as the real end. True when the request was sent.
+Future<bool> askExtraTime(BuildContext context, Map v, {DateTime? until}) async {
+  final end = DateTime.parse(v['toAt']).toLocal();
+  TimeOfDay? to = until == null ? null : TimeOfDay.fromDateTime(until);
+  final change = v['extraStatus'] == 'PENDING', reason = TextEditingController(text: change ? v['extraReason'] : null);
+  final ok = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(6))),
+    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      final mins = to == null ? 0 : to!.hour * 60 + to!.minute - end.hour * 60 - end.minute;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(change ? 'Change extra time' : 'Add extra time', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text('${v['client']}, ${DateFormat('EEE, d MMM').format(end)}. Approved until ${DateFormat('hh:mm a').format(end)}. Once your admin accepts, the extra time counts in your working hours.', style: const TextStyle(color: C.muted, fontSize: 13)),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.schedule, size: 18),
+            onPressed: () async {
+              final t = await showTimePicker(context: ctx, initialTime: to ?? TimeOfDay(hour: end.hour < 23 ? end.hour + 1 : 23, minute: end.minute));
+              if (t != null) set(() => to = t);
+            },
+            label: Text(to == null ? 'When did the visit really end?' : 'Ended at ${to!.format(ctx)}'),
+          ),
+          if (to != null) Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(mins > 0 ? 'Extra time: ${hText(mins)}' : 'Choose a time after ${DateFormat('hh:mm a').format(end)}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: mins > 0 ? C.primary : C.danger)),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: reason, maxLines: 2, decoration: const InputDecoration(labelText: 'Reason (optional)')),
+          const SizedBox(height: 14),
+          FilledButton(onPressed: mins > 0 ? () => Navigator.pop(ctx, true) : null, child: const Text('Send request')),
+        ]),
+      );
+    }),
+  );
+  if (ok != true || to == null) return false;
+  try {
+    await Api.post('/me/visits/${v['id']}/extra', {'to': '${to!.hour.toString().padLeft(2, '0')}:${to!.minute.toString().padLeft(2, '0')}', 'reason': reason.text.trim()});
+    if (context.mounted) toast(context, 'Extra time request sent to your admin');
+    return true;
+  } catch (e) {
+    if (context.mounted) toast(context, e.toString(), error: true);
+    return false;
   }
 }

@@ -122,7 +122,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ])),
           ),
           if (_hol(sk) != null && st != 'HOLIDAY') Padding(padding: const EdgeInsets.only(bottom: 8), child: Box(child: Row(children: [const Text('🎊', style: TextStyle(fontSize: 22)), const SizedBox(width: 10), Expanded(child: Text('Holiday: ${_hol(sk)!['name']}', style: const TextStyle(fontWeight: FontWeight.w600)))]))),
-          if (_day(sk) case final d? when d['state'] != 'NONE') Padding(padding: const EdgeInsets.only(bottom: 8), child: DayCard({...d, 'breakMinutes': r?['breakMinutes'] ?? d['breakMinutes']})),
+          if (_day(sk) case final d? when d['state'] != 'NONE') Padding(padding: const EdgeInsets.only(bottom: 8), child: DayCard({...d, 'breakMinutes': r?['breakMinutes'] ?? d['breakMinutes']}, onChanged: load)),
           Box(child: st == null
               ? Text(sel.weekday == DateTime.sunday ? 'Sunday: weekly off' : 'No attendance recorded', style: const TextStyle(color: C.muted))
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

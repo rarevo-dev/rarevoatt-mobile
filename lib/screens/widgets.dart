@@ -231,3 +231,18 @@ String minH(dynamic v) {
   if (m < 60) return '$m min';
   return '$m min (${m ~/ 60}h${m % 60 > 0 ? ' ${m % 60}m' : ''})';
 }
+
+/// "Changed by your admin. It was 17 Dec, 2:00 pm – 4:00 pm" under a request that was changed after it was sent.
+class ChangedLine extends StatelessWidget {
+  final Map r;
+  const ChangedLine(this.r, {super.key});
+  @override
+  Widget build(BuildContext context) => r['changedAt'] == null
+      ? const SizedBox.shrink()
+      : Padding(padding: const EdgeInsets.only(top: 2), child: Text('${r['changedBy'] == 'admin' ? 'Changed by your admin' : 'Changed by you'}. It was ${r['changedFrom']}', style: TextStyle(fontSize: 12, color: r['changedBy'] == 'admin' ? C.leave : C.muted)));
+}
+
+/// Asks before something is cancelled. True = go on.
+Future<bool> confirmCancel(BuildContext context, String title, String text, String yes) async =>
+    await showDialog<bool>(context: context, builder: (c) => AlertDialog(shape: const RoundedRectangleBorder(borderRadius: r6), title: Text(title), content: Text(text),
+        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')), FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(yes))])) ?? false;

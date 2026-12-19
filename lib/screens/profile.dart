@@ -138,14 +138,27 @@ class _LeaveScreenState extends State<LeaveScreen> {
     return d.toStringAsFixed(2);
   }
 
-  Future<void> request([String kind = 'LEAVE']) async {
+  /// One date of a saved request, as the form has it.
+  static LeavePart _partOf(Map r) {
+    TimeOfDay t(String v) => TimeOfDay(hour: int.parse(v.substring(0, 2)), minute: int.parse(v.substring(3, 5)));
+    return r['half'] == 'HOURS' ? LeavePart('HOURS', t(r['leaveFrom']), t(r['leaveTo'])) : r['half'] == null ? LeavePart.full : LeavePart(r['half']);
+  }
+
+  /// Dates asked for together are one request.
+  List<Map> _together(Map r) => r['groupId'] == null ? [r] : reqs.cast<Map>().where((x) => x['groupId'] == r['groupId'] && x['status'] == r['status']).toList();
+
+  /// Ask for leave or work from home, or change a request ([old]).
+  Future<void> request([String kind = 'LEAVE', Map? old]) async {
+    if (old != null) kind = old['kind'] ?? 'LEAVE';
+    final approved = old?['status'] == 'APPROVED';
     final sick = types.cast<Map>().where((t) => (t['name'] as String).toLowerCase().contains('sick')).firstOrNull;
     final first = types.cast<Map?>().firstOrNull?['id'] as String?;
     String? type = kind == 'EXTRA' ? (sick?['id'] ?? first) : first;
-    var days = <DateTime, LeavePart>{};
+    if (old != null && types.any((t) => t['id'] == old['leaveTypeId'])) type = old['leaveTypeId'];
+    var days = <DateTime, LeavePart>{if (old != null) for (final r in _together(old)) for (final d in _days(r)) DateTime.parse(d.substring(0, 10)): _partOf(r)};
     final shift = (await DayState.cached('/me/attendance/today'))?['shift'] as Map?;
     if (!mounted) return;
-    final reason = TextEditingController();
+    final reason = TextEditingController(text: old?['reason']);
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -156,9 +169,10 @@ class _LeaveScreenState extends State<LeaveScreen> {
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
           child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('New request', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            Text(old == null ? 'New request' : 'Change ${_kinds[kind]!.toLowerCase()} request', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
-            Wrap(spacing: 6, children: [
+            if (approved) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('This request is approved. After you change it, your admin has to approve it again.', style: TextStyle(color: C.danger, fontSize: 13))),
+            if (old == null) Wrap(spacing: 6, children: [
               for (final k in _kinds.keys) ChoiceChip(label: Text(_kinds[k]!), selected: kind == k, onSelected: (_) => set(() { kind = k; if (k == 'EXTRA' && sick != null) type = sick['id']; }), selectedColor: C.light, shape: const RoundedRectangleBorder(borderRadius: r6)),
             ]),
             const SizedBox(height: 8),
@@ -192,7 +206,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
             const SizedBox(height: 14),
             FilledButton(
               onPressed: days.isEmpty || days.values.any((p) => !p.valid) || (needReason && reason.text.trim().length < 3) || (kind != 'WFH' && types.isNotEmpty && type == null) ? null : () => Navigator.pop(ctx, true),
-              child: Text(kind == 'LEAVE' ? 'Continue' : 'Send request')),
+              child: Text(kind == 'LEAVE' ? 'Continue' : old == null ? 'Send request' : 'Save changes')),
           ])),
         );
       }),
@@ -203,13 +217,13 @@ class _LeaveScreenState extends State<LeaveScreen> {
     try {
       if (kind == 'LEAVE') {
         // How many days are paid and how many loss of pay, with this month's balance.
-        final p = await Api.post('/leave/preview', {'kind': 'LEAVE', 'dates': list, 'parts': parts});
+        final p = await Api.post('/leave/preview', {if (old != null) 'id': old['id'], 'kind': 'LEAVE', 'dates': list, 'parts': parts});
         if (!mounted) return;
         final lop = p['lop'] as num, paid = p['paid'] as num, skipped = (p['skipped'] as num?)?.toInt() ?? 0;
         if (paid + lop == 0) return toast(context, 'These days are holidays or weekly offs', error: true);
         final go = await showDialog<String>(context: context, builder: (c) => AlertDialog(
               shape: const RoundedRectangleBorder(borderRadius: r6),
-              title: Text(lop == 0 ? 'Send leave request?' : paid == 0 ? 'No leave left' : 'Some days are loss of pay'),
+              title: Text(lop == 0 ? (old == null ? 'Send leave request?' : 'Save the changes?') : paid == 0 ? 'No leave left' : 'Some days are loss of pay'),
               content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('$paid paid leave day${paid == 1 ? '' : 's'}'),
                 if (lop > 0) Text('$lop loss of pay day${lop == 1 ? '' : 's'}: ${(p['lopDates'] as List).map((d) => DateFormat('d MMM').format(DateTime.parse(d))).join(', ')}', style: const TextStyle(color: C.danger)),
@@ -218,16 +232,17 @@ class _LeaveScreenState extends State<LeaveScreen> {
               ]),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-                if (lop > 0) TextButton(onPressed: () => Navigator.pop(c, 'extra'), child: const Text('Ask for extra leave')),
-                FilledButton(onPressed: () => Navigator.pop(c, 'send'), child: Text(lop > 0 ? 'Send with loss of pay' : 'Send request')),
+                if (lop > 0 && old == null) TextButton(onPressed: () => Navigator.pop(c, 'extra'), child: const Text('Ask for extra leave')),
+                FilledButton(onPressed: () => Navigator.pop(c, 'send'), child: Text(lop > 0 ? 'Send with loss of pay' : old == null ? 'Send request' : 'Save changes')),
               ],
             ));
         if (go == 'extra') { await request('EXTRA'); return; }
         if (go != 'send') return;
       }
-      await Api.post('/leave/requests', {'kind': kind, if (kind != 'WFH' && type != null) 'leaveTypeId': type, 'dates': list, if (kind != 'WFH') 'parts': parts, 'reason': reason.text.trim(), 'acceptLop': true});
+      final body = {'kind': kind, if (kind != 'WFH' && type != null) 'leaveTypeId': type, 'dates': list, if (kind != 'WFH') 'parts': parts, 'reason': reason.text.trim(), 'acceptLop': true};
+      await (old == null ? Api.post('/leave/requests', body) : Api.put('/leave/requests/${old['id']}', body));
       if (!mounted) return;
-      toast(context, '${_kinds[kind]} requested');
+      toast(context, old == null ? '${_kinds[kind]} requested' : 'Changes sent to your admin');
       load();
     } catch (e) {
       if (mounted) toast(context, e.toString(), error: true);
@@ -263,7 +278,9 @@ class _LeaveScreenState extends State<LeaveScreen> {
   }
 
   Future<void> cancel(Map r) async {
-    if (r['status'] == 'APPROVED') {
+    if (r['status'] == 'PENDING') {
+      if (!await confirmCancel(context, 'Cancel this request?', _together(r).length > 1 ? 'All dates asked for together are cancelled.' : 'Your admin will not see it any more.', 'Cancel request')) return;
+    } else {
       final go = await showDialog<bool>(context: context, builder: (c) => AlertDialog(shape: const RoundedRectangleBorder(borderRadius: r6), title: const Text('Cancel this leave?'), content: const Text('The days go back to your leave balance.'),
           actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancel leave'))]));
       if (go != true) return;
@@ -367,7 +384,11 @@ class _LeaveScreenState extends State<LeaveScreen> {
               if (r['kind'] == 'EXTRA' && r['status'] == 'APPROVED') Text(r['extraPaid'] == true ? 'Approved as paid leave' : 'Approved as loss of pay', style: TextStyle(color: r['extraPaid'] == true ? C.primary : C.danger, fontSize: 13)),
               if (r['kind'] != 'EXTRA' && (r['lopDays'] ?? 0) > 0) Text('${r['paidDays']} paid · ${r['lopDays']} loss of pay', style: const TextStyle(color: C.danger, fontSize: 13)),
               if (r['adminNote'] != null) Text('Admin: ${r['adminNote']}', style: const TextStyle(color: C.muted, fontSize: 13)),
-              if (r['status'] == 'PENDING' || (r['status'] == 'APPROVED' && _days(r).isNotEmpty && DateTime.parse(_days(r).first).isAfter(DateTime.now()))) Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => cancel(r), child: const Text('Cancel request'))),
+              ChangedLine(r as Map),
+              if (r['status'] == 'PENDING' || (r['status'] == 'APPROVED' && _days(r).isNotEmpty && DateTime.parse(_days(r).first).isAfter(DateTime.now()))) Wrap(alignment: WrapAlignment.end, children: [
+                TextButton.icon(onPressed: () => request('LEAVE', r), icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')),
+                TextButton(onPressed: () => cancel(r), child: const Text('Cancel request')),
+              ]),
             ])),
           ),
         ]),

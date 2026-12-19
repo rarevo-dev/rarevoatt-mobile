@@ -87,6 +87,9 @@ class Api {
   static Future<dynamic> post(String path, [Object? body]) async =>
       _handle(await _net(() async => http.post(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20))));
 
+  static Future<dynamic> put(String path, [Object? body]) async =>
+      _handle(await _net(() async => http.put(_u(path), headers: await _headers(), body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 20))));
+
   static Future<dynamic> delete(String path) async =>
       _handle(await _net(() async => http.delete(_u(path), headers: await _headers()).timeout(const Duration(seconds: 20))));
 

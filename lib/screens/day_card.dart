@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../theme.dart';
 import 'home.dart';
+import 'visits.dart';
 import 'widgets.dart';
 
 /// Colours of the three kinds of working time, the same in every chart of the app and the admin.
@@ -14,7 +15,8 @@ num _v(Map d, String k) => (d[k] as num?) ?? 0;
 class DayCard extends StatelessWidget {
   final Map d;
   final bool small; // in a list: without the boxes that are empty and the single trips
-  const DayCard(this.d, {super.key, this.small = false});
+  final VoidCallback? onChanged; // a request was sent: load again
+  const DayCard(this.d, {super.key, this.small = false, this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +58,7 @@ class DayCard extends StatelessWidget {
           Wrap(spacing: 14, runSpacing: 4, children: [_Legend('In shift ${hText((worked - after).round())}', shiftColor), _Legend('After shift ${hText(after.round())}', afterColor)]),
           if (!small) _line(),
         ],
+        for (final v in ((d['visits'] as List?) ?? const []).cast<Map>()) if (!small || _v(v, 'over') > 0 || v['extraStatus'] == 'PENDING') _visit(context, v),
         if (boxes.isNotEmpty) ...[
           const SizedBox(height: 10),
           for (var i = 0; i < boxes.length; i += 3) Padding(
@@ -63,6 +66,37 @@ class DayCard extends StatelessWidget {
             child: Row(children: [for (var j = i; j < i + 3; j++) ...[if (j > i) const SizedBox(width: 8), Expanded(child: j < boxes.length ? _box(boxes[j]) : const SizedBox.shrink())]]),
           ),
         ],
+      ]),
+    );
+  }
+
+  /// A client visit of the day. Ran over its approved end: the time after it is loss of pay until the admin accepts more.
+  Widget _visit(BuildContext context, Map v) {
+    final over = _v(v, 'over').round(), waiting = v['extraStatus'] == 'PENDING', until = v['until'] == null ? null : DateTime.parse(v['until']).toLocal();
+    Widget line(String t, Color c) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(t, style: TextStyle(fontSize: 13, color: c)));
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: (over > 0 ? C.danger : visitColor).withOpacity(.08), borderRadius: r6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Icon(Icons.business_center_outlined, size: 16, color: visitColor),
+          const SizedBox(width: 8),
+          Expanded(child: Text('${v['client']}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+          Text('${fmtT(v['fromAt'])} – ${fmtT(v['toAt'])}', style: const TextStyle(fontSize: 12, color: C.muted)),
+        ]),
+        if (over > 0) line('The visit ran over: ${hText(over)} after ${fmtT(v['toAt'])} is loss of pay.', C.danger),
+        if (waiting) line('Extra time until ${fmtT(v['extraTo'])}: waiting for approval', const Color(0xFF9A6516)),
+        if (v['extraStatus'] == 'REJECTED') line('Extra time until ${fmtT(v['extraTo'])}: rejected${v['extraNote'] != null ? '. Admin: ${v['extraNote']}' : ''}', C.danger),
+        if (over > 0 && !waiting) Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: C.primary, minimumSize: const Size.fromHeight(40), shape: const RoundedRectangleBorder(borderRadius: r6)),
+            onPressed: () async { if (await askExtraTime(context, v, until: until)) onChanged?.call(); },
+            icon: const Icon(Icons.more_time, size: 18),
+            label: const Text('Ask for extra time'),
+          ),
+        ),
       ]),
     );
   }
