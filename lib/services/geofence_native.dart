@@ -85,6 +85,8 @@ void heartbeatDispatcher() {
         await _zone(now, null, null);
       } else {
         await Outbox.flush();
+        if (st.mayArrive(now)) await Api.getCached('/me/attendance/today').catchError((_) => (null, true)); // an approved client visit may have checked them in
+        if ((await DayState.load()).checkedIn) return true;
         final o = st.office;
         // Not asked yet today, or asked but not confirmed: ask again (4 times at most).
         final today = now.toIso8601String().substring(0, 10);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import '../theme.dart';
@@ -248,3 +249,65 @@ class ChangedLine extends StatelessWidget {
 Future<bool> confirmCancel(BuildContext context, String title, String text, String yes) async =>
     await showDialog<bool>(context: context, builder: (c) => AlertDialog(shape: const RoundedRectangleBorder(borderRadius: r6), title: Text(title), content: Text(text),
         actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')), FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(yes))])) ?? false;
+
+/// Where the employee is right now, from the server: in the office, at a client, out, on a break, extra time or checked
+/// out. Reloads every minute while it is on screen, because a visit starts and ends without a tap.
+class NowCard extends StatefulWidget {
+  final Map now;
+  final Map? day;
+  final VoidCallback? onRefresh, onVisit;
+  const NowCard(this.now, {super.key, this.day, this.onRefresh, this.onVisit});
+  @override
+  State<NowCard> createState() => _NowCardState();
+}
+
+class _NowCardState extends State<NowCard> {
+  late final Timer _t = Timer.periodic(const Duration(minutes: 1), (_) { if (mounted) setState(() {}); widget.onRefresh?.call(); });
+
+  @override
+  void initState() {
+    super.initState();
+    _t.isActive; // starts it
+  }
+
+  @override
+  void dispose() {
+    _t.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = widget.now, f = DateFormat('hh:mm a');
+    String at(String k) => f.format(DateTime.parse(n[k]).toLocal());
+    final (icon, title, color, note) = switch (n['state']) {
+      'VISIT' => (Icons.business_center, 'At client: ${n['client']}', const Color(0xFF1AA3C9), 'Approved until ${at('until')}. This time counts as work. No check-out needed: coming back to the office is detected.'),
+      'VISIT_WAITING' => (Icons.hourglass_top, 'At client: ${n['client']}', const Color(0xFFB45309), 'Asked until ${at('until')}. It counts as work once your admin approves it.'),
+      'OUT' => (Icons.directions_walk, 'Out of the office', C.warning, n['after'] != null ? 'Your visit to ${n['after']} is over. Still there? Add extra time in Client visits. Coming back to the office checks you in again.' : 'This time does not count as work. Are you at a client? Ask for a client visit. Coming back checks you in again.'),
+      'BREAK' => (Icons.coffee, 'On a break', const Color(0xFF8D6E63), 'Tap End break when you are back at work.'),
+      'EXTRA' => (Icons.more_time, 'Extra time in the office', const Color(0xFF7A5AF8), 'Counting until you leave the office.'),
+      'CHECKED_OUT' => (Icons.logout, 'Checked out', C.muted, ''),
+      _ => (Icons.apartment, 'In the office', C.primary, n['visitNow'] != null ? 'Your visit to ${n['visitNow']} is approved for now. It starts by itself when you leave the office.' : ''),
+    };
+    final mins = DateTime.now().difference(DateTime.parse(n['since'])).inMinutes, d = widget.day;
+    final visit = (d?['visitMinutes'] as num?)?.round() ?? 0, work = (d?['workMinutes'] as num?)?.round() ?? 0, off = n['state'] == 'CHECKED_OUT';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: color.withOpacity(.07), borderRadius: r6, border: Border.all(color: color.withOpacity(.35))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(width: 40, height: 40, decoration: BoxDecoration(color: color, borderRadius: r6), child: Icon(icon, color: Colors.white, size: 22)),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: color)),
+            Text('${off ? 'at' : 'since'} ${at('since')}', style: const TextStyle(color: C.muted, fontSize: 13)),
+          ])),
+          if (!off && mins > 0) Text(hText(mins), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20, color: color)),
+        ]),
+        if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(note, style: const TextStyle(fontSize: 13))),
+        if (visit > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Today: office ${hText((work - visit).clamp(0, 1440))}  ·  client visit ${hText(visit)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+        if (widget.onVisit != null && n['state'] == 'OUT') Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: widget.onVisit, icon: const Icon(Icons.business_center_outlined, size: 18), label: Text(n['after'] != null ? 'Add extra time' : 'Ask for a client visit'))),
+      ]),
+    );
+  }
+}

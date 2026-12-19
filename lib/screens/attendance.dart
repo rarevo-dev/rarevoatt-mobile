@@ -466,6 +466,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
               TextButton(onPressed: busy ? null : confirmReturn, child: const Text('Confirm')),
             ])),
           ),
+          if (data?['now'] case final Map now?) Padding(padding: const EdgeInsets.only(bottom: 12), child: NowCard(now, day: day, onRefresh: load, onVisit: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const VisitsScreen())); if (mounted) load(); })),
           Box(child: Column(children: [
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 250),
@@ -506,7 +507,7 @@ class AttendanceScreenState extends State<AttendanceScreen> {
                     ? FilledButton.icon(onPressed: busy ? null : extraToggle, icon: const Icon(Icons.stop_circle_outlined, size: 20), label: Text(busy ? step : 'End additional hours'))
                     : OutlinedButton.icon(onPressed: busy ? null : extraToggle, icon: const Icon(Icons.add, size: 20), label: Text(busy ? step : 'Start additional hours')),
               ),
-            if (type == 'CHECK_OUT') ...[
+            if (type == 'CHECK_OUT' && !const ['VISIT', 'VISIT_WAITING', 'OUT'].contains(data?['now']?['state'])) ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(onPressed: busy ? null : () => breakToggle(!onBreak), icon: Icon(onBreak ? Icons.play_arrow : Icons.coffee_outlined, size: 20), label: Text(onBreak ? 'End break' : 'Start break')),
             ],
@@ -600,7 +601,7 @@ class SessionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, icon, color) = switch (s['type']) {
-      'VISIT' => ('Client visit', Icons.business_center_outlined, const Color(0xFF2F7FC1)),
+      'VISIT' => ('Client visit', Icons.business_center_outlined, const Color(0xFF1AA3C9)),
       'ADDITIONAL' => ('Additional time', Icons.more_time, C.warning),
       _ => ('Working', Icons.work_outline, C.primary),
     };
@@ -621,7 +622,7 @@ String _eventLabel(Map e) {
   switch (e['type']) {
     case 'CHECK_IN': return 'Checked in';
     case 'CHECK_OUT': return auto ? 'Checked out (left office)' : 'Checked out';
-    case 'BREAK_START': return e['method'] == 'visit' ? 'Left for client visit' : auto ? 'Left office (checked out)' : 'Break started';
+    case 'BREAK_START': return e['method'] == 'visit' ? 'Client visit started' : auto ? 'Left office (checked out)' : 'Break started';
     case 'BREAK_END': return auto ? 'Back in office (checked in again)' : 'Break ended';
     case 'EXTRA_IN': return 'Extra hours started';
     case 'EXTRA_OUT': return switch (e['method']) { 'outside' => 'Extra hours stopped outside the office (counted until you left)', 'not_stopped' => 'Extra hours not stopped: not counted', 'lost' => 'Extra hours ended (left the office)', 'end_time' => 'Extra hours stopped at the end time', 'no_location' => 'Extra hours ended: no location from the office for 30 min (counted until last seen)', 'admin' => 'Extra hours stopped by admin', 'admin_not_counted' => 'Extra hours stopped by admin: not counted', _ => 'Extra hours ended' };

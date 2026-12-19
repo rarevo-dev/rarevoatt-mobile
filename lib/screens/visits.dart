@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/api.dart';
+import '../services/day_state.dart';
 import '../theme.dart';
 import 'widgets.dart';
 
@@ -38,6 +39,13 @@ class _VisitsScreenState extends State<VisitsScreen> {
     DateTime at(String k) => DateTime.parse(old![k]).toLocal();
     var date = old == null ? DateTime.now() : at('fromAt');
     TimeOfDay? from = old == null ? null : TimeOfDay.fromDateTime(at('fromAt')), to = old == null ? null : TimeOfDay.fromDateTime(at('toAt'));
+    final today = old == null ? await DayState.cached('/me/attendance/today') : null;
+    final n = today?['now'] as Map?;
+    if (!mounted) return;
+    if (n?['state'] == 'OUT') { // already outside: offer the time they left
+      final left = DateTime.parse(n!['since']).toLocal();
+      if (DateUtils.isSameDay(left, DateTime.now())) from = TimeOfDay.fromDateTime(left);
+    }
     final approved = old?['status'] == 'APPROVED', week = DateTime.now().subtract(const Duration(days: 7)), firstDate = date.isBefore(week) ? date : week;
     final client = TextEditingController(text: old?['client']), purpose = TextEditingController(text: old?['purpose']);
     final ok = await showModalBottomSheet<bool>(

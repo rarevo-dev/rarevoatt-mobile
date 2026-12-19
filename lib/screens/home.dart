@@ -104,6 +104,7 @@ class HomeScreenState extends State<HomeScreen> {
               _stat('Check-out', fmtT(rec?['checkOut'])),
               _stat('Worked', hText(worked is num ? worked.round() : 0)),
             ]),
+            if (today?['now'] case final Map now?) ...[const SizedBox(height: 16), NowCard(now, day: day, onRefresh: load)],
             if (WorkRing.of(today) case final ring?) ...[const SizedBox(height: 16), ring],
             if (day != null) ...[const SizedBox(height: 14), DayStrip(day)],
             if (today?['wfhToday'] == true || rec?['wfh'] == true) const Padding(padding: EdgeInsets.only(top: 10), child: Row(children: [Icon(Icons.home_outlined, size: 16, color: C.wfh), SizedBox(width: 6), Text('Work from home today: check in from home', style: TextStyle(color: C.wfh, fontSize: 13, fontWeight: FontWeight.w500))])),
