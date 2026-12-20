@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api.dart';
+import '../services/cleanup.dart';
 import '../services/day_state.dart';
 import '../services/notify.dart';
 import '../services/outbox.dart';
@@ -393,7 +394,9 @@ class AttendanceScreenState extends State<AttendanceScreen> {
     setState(() => step = 'Take a selfie…');
     final x = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 60, maxWidth: 900);
     if (x == null) { if (mounted) toast(context, 'Selfie cancelled'); return null; }
-    return (photo: await x.readAsBytes(), method: 'selfie', webauthn: null);
+    final photo = await x.readAsBytes();
+    deleteFile(x.path); // the copy in the cache is not needed any more
+    return (photo: photo, method: 'selfie', webauthn: null);
   }
 
   Future<String?> _chooseMethod(String type) => showModalBottomSheet<String>(

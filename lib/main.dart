@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'services/api.dart';
+import 'services/cleanup.dart';
 import 'services/notify.dart';
 import 'screens/login.dart';
 import 'screens/shell.dart';
@@ -8,6 +9,7 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  clearOldFiles(); // old update files: not waited for
   // Never let a plugin failure stop the app from opening.
   try {
     await Notify.init().timeout(const Duration(seconds: 5));

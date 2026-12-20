@@ -55,7 +55,8 @@ jobs:
         run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build APK
-        run: flutter build apk --release --build-name=${{ steps.v.outputs.name }} --build-number=${{ steps.v.outputs.build }} --dart-define=API_URL=${{ vars.API_URL }}
+        # Phones only: the third processor type (x64) is for the emulator of the launch test and adds 20 MB.
+        run: flutter build apk --release --target-platform ${{ vars.RUN_LAUNCH_TEST == 'true' && 'android-arm,android-arm64,android-x64' || 'android-arm,android-arm64' }} --build-name=${{ steps.v.outputs.name }} --build-number=${{ steps.v.outputs.build }} --dart-define=API_URL=${{ vars.API_URL }}
 
       # Launch test on an emulator: off by default for faster releases (about 3-5 min). Turn it on with the
       # repository variable RUN_LAUNCH_TEST = true (Settings > Secrets and variables > Actions > Variables).

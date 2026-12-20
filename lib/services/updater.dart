@@ -65,7 +65,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     }
     setState(() { progress = 0; error = null; });
     try {
-      installApk(url, 'rarevoatt-${widget.r['version']}.apk',
+      installApk(url, 'rarevoatt.apk',
           progress: (v) { if (mounted) setState(() => progress = v); },
           failed: (m) { if (mounted) setState(() { progress = null; error = m; }); });
     } catch (e) {
