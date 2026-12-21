@@ -59,7 +59,35 @@ Future<bool> askCorrection(BuildContext context, {DateTime? date, Map? day, Map?
             },
             label: Text(DateFormat('EEE, d MMM yyyy').format(d)),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          // The hours of the shift: tap the ones that were not counted, or the whole day.
+          if (clock(shift?['startTime']) case final s? when clock(shift?['endTime']) != null) ...[
+            Row(children: [
+              const Expanded(child: Text('Tap the hours to count', style: TextStyle(color: C.muted, fontSize: 12))),
+              TextButton(style: TextButton.styleFrom(visualDensity: VisualDensity.compact), onPressed: () => set(() { from = s; to = clock(shift!['endTime']); }), child: const Text('Full day')),
+            ]),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (var h = s.hour; h < (clock(shift!['endTime'])!.hour + (clock(shift['endTime'])!.minute > 0 ? 1 : 0)); h++)
+                Builder(builder: (_) {
+                  final a = TimeOfDay(hour: h, minute: h == s.hour ? s.minute : 0), z = TimeOfDay(hour: h + 1 > 23 ? 23 : h + 1, minute: h + 1 > 23 ? 59 : 0), end = clock(shift['endTime'])!;
+                  final b = m(z) > m(end) ? end : z, on = from != null && to != null && m(a) >= m(from!) && m(b) <= m(to!);
+                  return FilterChip(
+                    label: Text('${a.format(ctx)} – ${b.format(ctx)}', style: const TextStyle(fontSize: 12)),
+                    selected: on,
+                    showCheckmark: false,
+                    selectedColor: C.light,
+                    onSelected: (_) => set(() {
+                      // Hours next to each other make one time; a tap outside extends it to there.
+                      if (from == null || to == null) { from = a; to = b; }
+                      else if (on && m(a) == m(from!)) { from = m(b) < m(to!) ? b : null; if (from == null) to = null; }
+                      else if (on && m(b) == m(to!)) { to = a; }
+                      else { if (m(a) < m(from!)) from = a; if (m(b) > m(to!)) to = b; }
+                    }),
+                  );
+                }),
+            ]),
+            const SizedBox(height: 10),
+          ],
           Row(children: [
             Expanded(child: OutlinedButton(onPressed: () => pick(true), child: Text(from == null ? 'From' : 'From ${from!.format(ctx)}'))),
             const SizedBox(width: 8),

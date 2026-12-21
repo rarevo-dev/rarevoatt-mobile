@@ -8,7 +8,7 @@ import 'visits.dart';
 import 'widgets.dart';
 
 /// Colours of the three kinds of working time, the same in every chart of the app and the admin.
-const shiftColor = C.primary, afterColor = Color(0xFF7A5AF8), visitColor = Color(0xFF1AA3C9);
+const earlyColor = Color(0xFF0E9F8E), shiftColor = C.primary, afterColor = Color(0xFF7A5AF8), visitColor = Color(0xFF1AA3C9);
 
 num _v(Map d, String k) => (d[k] as num?) ?? 0;
 
@@ -22,7 +22,7 @@ class DayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final came = d['checkIn'] != null, open = d['state'] == 'OPEN', unsure = d['state'] == 'INCOMPLETE';
-    final after = _v(d, 'afterShift'), worked = _v(d, 'worked'), need = _v(d, 'scheduled');
+    final after = _v(d, 'afterShift'), before = _v(d, 'beforeShift'), worked = _v(d, 'worked'), need = _v(d, 'scheduled');
     final boxes = <(String, IconData, num, Color)>[
       ('Extra', Icons.add_alarm, _v(d, 'extra'), C.primary),
       ('Late', Icons.schedule, _v(d, 'late'), C.warning),
@@ -54,9 +54,9 @@ class DayCard extends StatelessWidget {
             ]),
           ]),
           const SizedBox(height: 10),
-          _HoursBar(shift: worked - after, after: after, need: need),
+          _HoursBar(shift: worked - after, after: after, need: need), // before the shift is in the green part
           const SizedBox(height: 6),
-          Wrap(spacing: 14, runSpacing: 4, children: [_Legend('In shift ${hText((worked - after).round())}', shiftColor), _Legend('After shift ${hText(after.round())}', afterColor)]),
+          Wrap(spacing: 14, runSpacing: 4, children: [if (before > 0) _Legend('Before shift ${hText(before.round())}', earlyColor), _Legend('In shift ${hText((worked - after - before).round())}', shiftColor), _Legend('After shift ${hText(after.round())}', afterColor)]),
           if (!small) _line(),
         ],
         for (final v in ((d['visits'] as List?) ?? const []).cast<Map>()) if (!small || _v(v, 'over') > 0 || v['extraStatus'] == 'PENDING') _visit(context, v),

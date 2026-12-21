@@ -39,6 +39,8 @@ void main() {
       expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send request')).onPressed, isNull); // no reason yet
       await t.enterText(find.byType(TextField), 'Phone was off');
       await t.pump();
+      await t.ensureVisible(find.text('Send request'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Send request'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
@@ -46,6 +48,34 @@ void main() {
     expect(sent.single.url.path, '/api/me/corrections');
     expect(jsonDecode(sent.single.body), {'date': key, 'from': '00:00', 'to': '00:30', 'reason': 'Phone was off'});
     expect(changed, 1);
+  });
+
+  testWidgets('hours are picked by tapping, or the whole day at once', (t) async {
+    phone(t);
+    SharedPreferences.setMockInitialValues({'cache:/me/attendance/today': jsonEncode({'shift': {'startTime': '10:00', 'endTime': '18:00', 'minWorkMinutes': 480}})});
+    final sent = <http.Request>[];
+    await http.runWithClient(() async {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => askCorrection(c, date: day), child: const Text('go'))))));
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('11:00 AM – 12:00 PM'));
+      await t.pump();
+      await t.tap(find.text('1:00 PM – 2:00 PM')); // extends to here
+      await t.pump();
+      expect(find.text('From 11:00 AM'), findsOneWidget);
+      expect(find.text('To 2:00 PM'), findsOneWidget);
+      await t.tap(find.text('Full day'));
+      await t.pump();
+      expect(find.text('Time to count: 8h'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'Phone was lost');
+      await t.pump();
+      await t.ensureVisible(find.text('Send request'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Send request'));
+      await t.pumpAndSettle();
+    }, () => MockClient((r) async { sent.add(r); return http.Response('{}', 200); }));
+    final b = jsonDecode(sent.single.body);
+    expect([b['from'], b['to']], ['10:00', '18:00']);
   });
 
   testWidgets('no button for a waiting day, a full day or another month; the answer is shown', (t) async {

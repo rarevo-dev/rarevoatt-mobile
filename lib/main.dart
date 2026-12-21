@@ -61,5 +61,7 @@ class RarevoAtt extends StatelessWidget {
         navigatorKey: navKey,
         theme: buildTheme(),
         home: home,
+        // Web app on a computer or tablet: the phone-width screens in the middle, not stuck to the left.
+        builder: (context, child) => ColoredBox(color: const Color(0xFFF1F4F2), child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: child))),
       );
 }

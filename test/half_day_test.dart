@@ -152,16 +152,26 @@ void main() {
       await t.tap(find.text('2').first);
       await t.pumpAndSettle();
       for (final x in ['Came', '10:00 AM', 'Left', '08:00 PM', '9h', 'of 8h', 'In shift 7h', 'After shift 2h', '10:00 AM – 06:00 PM', '06:00 PM – 08:00 PM']) { expect(find.text(x), findsWidgets, reason: x); }
+      await t.ensureVisible(find.text('See every day'));
+      await t.pumpAndSettle();
       await t.tap(find.text('See every day'));
       await t.pumpAndSettle();
       expect(find.byType(DayCard), findsNWidgets(2)); // the open day and the list
+      await t.ensureVisible(find.byTooltip('Previous month'));
+      await t.pumpAndSettle();
       await t.tap(find.byTooltip('Previous month'));
       await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Week'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Week'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Year'));
       await t.pumpAndSettle();
       await t.tap(find.text('Year'));
       await t.pumpAndSettle();
       expect(find.text('Jan'), findsNWidgets(2)); // the bar and the line
+      await t.ensureVisible(find.text('Jan').last);
+      await t.pumpAndSettle();
       await t.tap(find.text('Jan').last); // opens that month
       await t.pumpAndSettle();
     }, () => MockClient((r) async {
@@ -189,5 +199,26 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: DayParts([p('WORK', 10, 13), p('VISIT', 13, 14), p('LOP', 14, 18)]))));
     expect(find.text('02:00 PM – 06:00 PM\nLOP (not worked)'), findsOneWidget);
     expect(find.text('4h'), findsOneWidget);
+  });
+
+  testWidgets('leave dates: a range from the first to the last day, without Sundays', (t) async {
+    phone(t);
+    final next = DateTime(DateTime.now().year, DateTime.now().month + 1);
+    Set<DateTime>? got;
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () async => got = await showDialog<Set<DateTime>>(context: c, builder: (_) => const MultiDatePicker(initial: {})), child: const Text('go')))));
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.chevron_right));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Range'));
+    await t.pump();
+    await t.tap(find.text('3'));
+    await t.pump();
+    await t.tap(find.text('12'));
+    await t.pump();
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    final want = [for (var d = 3; d <= 12; d++) DateTime(next.year, next.month, d)].where((d) => d.weekday != DateTime.sunday).toSet();
+    expect(got, want);
   });
 }

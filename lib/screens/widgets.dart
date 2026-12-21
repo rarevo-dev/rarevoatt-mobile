@@ -59,24 +59,49 @@ class MonthTotals extends StatelessWidget {
     Color sign(num n) => n < 0 ? C.danger : n > 0 ? C.primary : C.text;
     Widget row(String l, String value, [Color c = C.text]) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: C.muted, fontSize: 13))), Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: c))]),
+          child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: C.muted, fontSize: 13))), const SizedBox(width: 8), Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: c))]),
         );
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Widget group(String title, IconData icon, Color c, List<Widget> rows, {bool strong = false}) => Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          decoration: BoxDecoration(color: c.withOpacity(strong ? .07 : .04), borderRadius: r6, border: Border.all(color: c.withOpacity(strong ? .35 : .15))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [Icon(icon, size: 16, color: c), const SizedBox(width: 6), Expanded(child: Text(title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: c)))]),
+            const SizedBox(height: 4),
+            ...rows,
+          ]),
+        );
+    final lopDays = v('lopDays');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (joined != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('You joined on ${DateFormat('d MMMM').format(DateTime.parse(joined!))}. This month counts from that day.', style: const TextStyle(color: Color(0xFF2F7FC1), fontSize: 12))),
-      Text('${v('present')} present · ${v('absent')} absent · ${v('lateDays')} late · ${v('halfDays')} half day${v('halfDays') == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-      const SizedBox(height: 4),
-      row('Total hours', hSigned(v('scheduled'))),
-      row('Worked hours', hSigned(v('worked'))),
-      row('   In the shift', hSigned(v('inShift'))),
-      row('   After the shift', hSigned(v('afterShift'))),
-      if (v('present') > 0) row('Average per day', hSigned(v('worked') / v('present'))),
-      row('Late hours', hSigned(v('late')), v('late') > 0 ? C.warning : C.text),
-      row('Remaining hours', hSigned(v('remaining')), v('remaining') > 0 ? C.danger : C.text),
-      row('Extra hours', hSigned(v('extra')), v('extra') > 0 ? C.primary : C.text),
-      if (v('extraPending') > 0) row('Extra waiting for approval', hSigned(v('extraPending')), C.warning),
-      row('Final hours', hSigned(v('balance'), plus: true), sign(v('balance'))),
-      row('LOP hours', hSigned(v('lop')), v('lop') > 0 ? C.danger : C.text),
-      if (v('incomplete') > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${v('incomplete')} day${v('incomplete') == 1 ? '' : 's'} without a sure check-out not counted yet. Ask your admin to correct ${v('incomplete') == 1 ? 'it' : 'them'}.', style: const TextStyle(color: C.warning, fontSize: 12))),
+      Text('${v('present')} present · ${v('absent')} absent · ${v('lateDays')} late · ${v('halfDays')} half day${v('halfDays') == 1 ? '' : 's'}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+      group('Working hours', Icons.schedule, C.primary, [
+        row('Total hours', hSigned(v('scheduled'))),
+        row('Worked hours', hSigned(v('worked'))),
+        if (v('beforeShift') > 0) row('   Before the shift', hSigned(v('beforeShift'))),
+        row('   In the shift', hSigned(v('inShift'))),
+        row('   After the shift', hSigned(v('afterShift'))),
+        if (v('present') > 0) row('Average per day', hSigned(v('worked') / v('present'))),
+        row('Extra hours', hSigned(v('extra')), v('extra') > 0 ? C.primary : C.text),
+        if (v('extraPending') > 0) row('Extra waiting for approval', hSigned(v('extraPending')), C.warning),
+      ]),
+      group('Late and missing time', Icons.alarm, C.warning, [
+        row('Late hours', hSigned(v('late')), v('late') > 0 ? C.warning : C.text),
+        row('Remaining hours', hSigned(v('remaining')), v('remaining') > 0 ? C.danger : C.text),
+        row('Final hours', hSigned(v('balance'), plus: true), sign(v('balance'))),
+      ]),
+      group('Loss of pay', Icons.money_off, C.danger, strong: true, [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            const Expanded(child: Text('LOP hours', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+            Text(hSigned(v('lop')), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: v('lop') > 0 ? C.danger : C.text)),
+          ]),
+        ),
+        if (lopDays > 0) row('LOP days (leave or absent)', '${lopDays == lopDays.roundToDouble() ? lopDays.round() : lopDays}', C.danger),
+        const Text('Counted for this period only. The next month starts again.', style: TextStyle(color: C.muted, fontSize: 11)),
+      ]),
+      if (v('incomplete') > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${v('incomplete')} day${v('incomplete') == 1 ? '' : 's'} without a sure check-out not counted yet. Ask your admin to correct ${v('incomplete') == 1 ? 'it' : 'them'}.', style: const TextStyle(color: C.warning, fontSize: 12))),
     ]);
   }
 }

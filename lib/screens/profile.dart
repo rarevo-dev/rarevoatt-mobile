@@ -353,7 +353,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
               crossAxisSpacing: 8,
               childAspectRatio: .98,
               children: [
-                _tile(Icons.event_available, 'Left this month', s['closing'] ?? s['remainingThisMonth'], ((s['closing'] ?? s['remainingThisMonth']) as num) < 0 ? C.danger : C.primary),
+                _tile(Icons.event_available, ((s['monthLop'] as num?) ?? 0) > 0 ? 'Left this month (minus = LOP)' : 'Left this month', ((s['monthLop'] as num?) ?? 0) > 0 ? -(s['monthLop'] as num) : s['closing'] ?? s['remainingThisMonth'], ((s['monthLop'] as num?) ?? 0) > 0 ? C.danger : C.primary),
                 _tile(Icons.savings_outlined, 'Left this year', s['balance'] ?? s['remainingYear'], ((s['balance'] ?? s['remainingYear']) as num) < 0 ? C.danger : C.primary),
                 _tile(Icons.calendar_today_outlined, 'Yearly total', s['entitled'] ?? s['totalYearly'], C.dark),
                 _tile(Icons.check_circle_outline, 'Paid leave used', s['used'] ?? s['totalUsed'], C.leave),
@@ -429,6 +429,18 @@ class _MultiDatePickerState extends State<MultiDatePicker> {
   late Set<DateTime> sel = {...widget.initial};
   late DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   final first = DateTime.now().subtract(const Duration(days: 30));
+  bool range = false; // tap the first and the last day: every day between is chosen
+  DateTime? from;
+
+  void tap(DateTime day, bool on) {
+    if (!range) return setState(() => on ? sel.remove(day) : sel.add(day));
+    if (from == null) return setState(() { from = day; if (day.weekday != DateTime.sunday) sel.add(day); });
+    final a = day.isBefore(from!) ? day : from!, z = day.isBefore(from!) ? from! : day;
+    setState(() {
+      for (var d = a; !d.isAfter(z); d = DateTime(d.year, d.month, d.day + 1)) { if (d.weekday != DateTime.sunday) sel.add(d); }
+      from = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -454,18 +466,22 @@ class _MultiDatePickerState extends State<MultiDatePicker> {
               final on = sel.contains(day), past = day.isBefore(DateUtils.dateOnly(first));
               return InkWell(
                 borderRadius: r6,
-                onTap: past ? null : () => setState(() => on ? sel.remove(day) : sel.add(day)),
+                onTap: past ? null : () => tap(day, on),
                 child: Container(
                   margin: const EdgeInsets.all(2),
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(color: on ? C.primary : null, borderRadius: r6),
+                  decoration: BoxDecoration(color: on ? C.primary : null, borderRadius: r6, border: from == day ? Border.all(color: C.dark, width: 2) : null),
                   child: Text('$d', style: TextStyle(color: on ? Colors.white : past ? C.muted.withOpacity(.4) : C.text, fontWeight: on ? FontWeight.w700 : FontWeight.w400)),
                 ),
               );
             }),
           ],
         ),
-        Text('${sel.length} day${sel.length == 1 ? '' : 's'} selected. Tap days to add or remove.', style: const TextStyle(color: C.muted, fontSize: 12)),
+        Row(children: [
+          Expanded(child: Text(range ? (from == null ? 'Tap the first day' : 'Now tap the last day') : '${sel.length} day${sel.length == 1 ? '' : 's'} selected. Tap days to add or remove.', style: const TextStyle(color: C.muted, fontSize: 12))),
+          FilterChip(label: const Text('Range', style: TextStyle(fontSize: 12)), selected: range, onSelected: (v) => setState(() { range = v; from = null; }), visualDensity: VisualDensity.compact),
+        ]),
+        if (range) const Text('Every day from the first to the last is chosen, without Sundays. Holidays and weekly offs are not counted as leave.', style: TextStyle(color: C.muted, fontSize: 11)),
       ])),
       actions: [
         TextButton(onPressed: () => setState(() => sel.clear()), child: const Text('Clear')),
