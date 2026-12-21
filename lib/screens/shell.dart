@@ -31,6 +31,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final homeKey = GlobalKey<HomeScreenState>();
   Timer? _syncTimer;
   bool _visible = true;
+  DateTime? _away; // when the app went to the background
 
   @override
   void initState() {
@@ -70,6 +71,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     _visible = s == AppLifecycleState.resumed;
+    if (s == AppLifecycleState.paused) _away = DateTime.now();
+    // Opened again after a while (not just back from the camera or fingerprint): the greeting may show again.
+    if (s == AppLifecycleState.resumed && _away != null && DateTime.now().difference(_away!).inMinutes >= 30) { _away = null; Greeting.maybeShow(context); }
     if (s == AppLifecycleState.resumed) {
       Outbox.flush();
       if (isWeb) ZoneWatch.resume();
@@ -123,7 +127,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => LocationGate(onGranted: _registerGeofence, child: Scaffold(
+  Widget build(BuildContext context) => LocationGate(onGranted: _registerGeofence, child: Stack(children: [Scaffold(
         body: IndexedStack(index: tab, children: [
           HomeScreen(key: homeKey, goTo: (i) => setState(() => tab = i)),
           AttendanceScreen(key: attKey, onChanged: () => homeKey.currentState?.load()),
@@ -140,5 +144,5 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
           ],
         ),
-      ));
+      ), const GreetingBubble()]));
 }
